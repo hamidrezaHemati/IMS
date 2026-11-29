@@ -781,6 +781,9 @@ class IMSEndToEndTestCase(unittest.TestCase):
         wb_bom = load_workbook(BytesIO(exp_bom.data))
         self.assertIn("BOM Cost Summary", wb_bom.sheetnames)
         self.assertIn("Inventory Availability", wb_bom.sheetnames)
+        bom_cost_headers = [c.value for c in wb_bom["BOM Cost Summary"][1]]
+        self.assertIn("Weighted Avg Unit Cost (Rial)", bom_cost_headers)
+        self.assertFalse(any("Toman" in str(h) for h in bom_cost_headers))
         avail_headers = [c.value for c in wb_bom["Inventory Availability"][1]]
         self.assertIn("Item Type", avail_headers)
         self.assertIn("Specifications", avail_headers)
@@ -851,7 +854,8 @@ class IMSEndToEndTestCase(unittest.TestCase):
         elec_headers = [c.value for c in wb_all["Electronic Items"][1]]
         self.assertIn("Package Size", elec_headers)
         self.assertIn("Weighted Avg Cost (Rial)", elec_headers)
-        self.assertIn("Total Value (WAC) (Toman)", elec_headers)
+        self.assertIn("Total Value (WAC) (Rial)", elec_headers)
+        self.assertFalse(any("Toman" in str(h) for h in elec_headers))
         self.assertIn("Updated At (Jalali)", elec_headers)
 
         # Transaction Excel export (OPENING + SCRAP_OUT filter)
@@ -861,6 +865,8 @@ class IMSEndToEndTestCase(unittest.TestCase):
         tx_headers = [c.value for c in wb_tx.active[1]]
         self.assertIn("Item Type", tx_headers)
         self.assertIn("Specifications", tx_headers)
+        self.assertIn("Entered Price (Rial)", tx_headers)
+        self.assertFalse(any("Toman" in str(h) for h in tx_headers))
         self.assertIn("Timestamp (Jalali)", tx_headers)
         self.assertNotIn("Timestamp (UTC)", tx_headers)
         self.assertRegex(str(wb_tx.active.cell(row=2, column=2).value), r"^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}$")

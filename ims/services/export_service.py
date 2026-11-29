@@ -22,13 +22,6 @@ def _style_header(ws, row_idx: int, col_count: int) -> None:
         cell.alignment = Alignment(horizontal="left", vertical="center")
 
 
-def _to_toman(val) -> float | None:
-    """Convert a Rial numeric value to Toman (Rial / 10)."""
-    if val is None:
-        return None
-    return float(Decimal(str(val)) / Decimal("10"))
-
-
 def _auto_fit(ws) -> None:
     for col in ws.columns:
         max_len = 0
@@ -107,13 +100,9 @@ def _populate_inventory_worksheet(
         "Location",
         "Current Quantity",
         "Weighted Avg Cost (Rial)",
-        "Weighted Avg Cost (Toman)",
         "Last Purchase Cost (Rial)",
-        "Last Purchase Cost (Toman)",
-        "Total Value (WAC)",
-        "Total Value (WAC) (Toman)",
+        "Total Value (WAC) (Rial)",
         "Total Value (Last Purchase) (Rial)",
-        "Total Value (Last Purchase) (Toman)",
         "Updated At (Jalali)",
         "Description",
     ]
@@ -125,7 +114,7 @@ def _populate_inventory_worksheet(
     loc_col = spec_offset + total_spec_cols + 1
     qty_col = loc_col + 1
     cost_start_col = qty_col + 1
-    cost_end_col = qty_col + 8  # inclusive (8 Rial/Toman columns)
+    cost_end_col = qty_col + 4  # inclusive (4 Rial columns)
 
     mm_col_indices = [
         spec_offset + idx + 1
@@ -188,13 +177,9 @@ def _populate_inventory_worksheet(
             item["location"],
             qty,
             float(wac) if wac is not None else None,
-            _to_toman(wac),
             float(lpc) if lpc is not None else None,
-            _to_toman(lpc),
             float(val_wac) if val_wac is not None else None,
-            _to_toman(val_wac),
             float(val_lpc) if val_lpc is not None else None,
-            _to_toman(val_lpc),
             item.get("inventory_updated_at_jalali")
             or format_jalali_datetime(item.get("inventory_updated_at")),
             item["description"] or "",
@@ -213,8 +198,6 @@ def _populate_inventory_worksheet(
 
     ws.append([])
     summary_row = ws.max_row + 1
-    wac_toman_sub = wac_subtotal / Decimal("10")
-    lpc_toman_sub = lpc_subtotal / Decimal("10")
 
     ws.append([
         f"TOTAL ({len(items)} items)",
@@ -225,26 +208,20 @@ def _populate_inventory_worksheet(
         total_qty,
         "",
         "",
-        "",
-        "",
         float(wac_subtotal) if wac_missing == 0 else f"INCOMPLETE ({wac_subtotal}; {wac_missing} missing)",
-        float(wac_toman_sub) if wac_missing == 0 else f"INCOMPLETE ({wac_toman_sub}; {wac_missing} missing)",
         float(lpc_subtotal) if lpc_missing == 0 else f"INCOMPLETE ({lpc_subtotal}; {lpc_missing} missing)",
-        float(lpc_toman_sub) if lpc_missing == 0 else f"INCOMPLETE ({lpc_toman_sub}; {lpc_missing} missing)",
         "",
         (f"As of Date: {as_of_date} (End of Day) | " if as_of_date else "")
-        + "Unit: Rial (IRR) & Toman (Rial / 10)"
+        + "Unit: Rial (IRR)"
         + (" | Mechanical dims in mm" if mm_col_indices else ""),
     ])
     for c_idx in range(1, len(headers) + 1):
         ws.cell(row=summary_row, column=c_idx).font = Font(bold=True)
     ws.cell(row=summary_row, column=qty_col).number_format = "#,##0"
     if wac_missing == 0:
-        ws.cell(row=summary_row, column=qty_col + 5).number_format = "#,##0.0000"
-        ws.cell(row=summary_row, column=qty_col + 6).number_format = "#,##0.0000"
+        ws.cell(row=summary_row, column=qty_col + 3).number_format = "#,##0.0000"
     if lpc_missing == 0:
-        ws.cell(row=summary_row, column=qty_col + 7).number_format = "#,##0.0000"
-        ws.cell(row=summary_row, column=qty_col + 8).number_format = "#,##0.0000"
+        ws.cell(row=summary_row, column=qty_col + 4).number_format = "#,##0.0000"
 
     ws.freeze_panes = "A2"
     _auto_fit(ws)
@@ -323,11 +300,8 @@ def export_transactions_xlsx(filters: dict) -> bytes:
         "Stock Before",
         "Stock After",
         "Entered Price (Rial)",
-        "Entered Price (Toman)",
         "Unit Cost Snapshot (Rial)",
-        "Unit Cost Snapshot (Toman)",
         "Transaction Cost Snapshot (Rial)",
-        "Transaction Cost Snapshot (Toman)",
         "Description",
     ]
     ws.append(headers)
@@ -349,18 +323,15 @@ def export_transactions_xlsx(filters: dict) -> bytes:
             int(tx["stock_before"]),
             int(tx["stock_after"]),
             float(tx["price"]) if tx["price"] is not None else None,
-            _to_toman(tx["price"]),
             float(tx["unit_cost_snapshot"]) if tx["unit_cost_snapshot"] is not None else None,
-            _to_toman(tx["unit_cost_snapshot"]),
             float(tx["transaction_cost_snapshot"]) if tx["transaction_cost_snapshot"] is not None else None,
-            _to_toman(tx["transaction_cost_snapshot"]),
             tx["description"] or "",
         ])
 
     for r_idx in range(2, len(rows) + 2):
         for c_idx in (10, 11, 12):
             ws.cell(row=r_idx, column=c_idx).number_format = "#,##0"
-        for c_idx in range(13, 19):
+        for c_idx in range(13, 16):
             cell = ws.cell(row=r_idx, column=c_idx)
             if cell.value is not None:
                 cell.number_format = "#,##0.0000"
