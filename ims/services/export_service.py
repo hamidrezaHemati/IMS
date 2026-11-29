@@ -38,7 +38,12 @@ def _auto_fit(ws) -> None:
         ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 44)
 
 
-def _populate_inventory_worksheet(ws, spec_type: str | None, items: list[dict]) -> None:
+def _populate_inventory_worksheet(
+    ws,
+    spec_type: str | None,
+    items: list[dict],
+    as_of_date: str | None = None,
+) -> None:
     """Populate a single inventory worksheet tailored to spec_type's columns."""
     spec_fields = SPEC_DEFINITIONS[spec_type]["fields"] if spec_type in SPEC_DEFINITIONS else []
     spec_headers = [f["excel_header"] for f in spec_fields]
@@ -162,7 +167,9 @@ def _populate_inventory_worksheet(ws, spec_type: str | None, items: list[dict]) 
         float(lpc_subtotal) if lpc_missing == 0 else f"INCOMPLETE ({lpc_subtotal}; {lpc_missing} missing)",
         float(lpc_toman_sub) if lpc_missing == 0 else f"INCOMPLETE ({lpc_toman_sub}; {lpc_missing} missing)",
         "",
-        "Unit: Rial (IRR) & Toman (Rial / 10)" + (" | Mechanical dims in mm" if mm_col_indices else ""),
+        (f"As of Date: {as_of_date} (End of Day) | " if as_of_date else "")
+        + "Unit: Rial (IRR) & Toman (Rial / 10)"
+        + (" | Mechanical dims in mm" if mm_col_indices else ""),
     ])
     for c_idx in range(1, len(headers) + 1):
         ws.cell(row=summary_row, column=c_idx).font = Font(bold=True)
@@ -182,6 +189,7 @@ def export_inventory_xlsx(filters: dict) -> bytes:
     """Generate a single-sheet (1 type) or multi-sheet (multiple types) inventory workbook."""
     result = list_items(filters, paginate=False)
     items = result["items"]
+    as_of_date = result.get("as_of_date")
 
     grouped: dict[str, list[dict]] = {t: [] for t in SPEC_TYPES_ORDER}
     extra_items: list[dict] = []
@@ -200,10 +208,10 @@ def export_inventory_xlsx(filters: dict) -> bytes:
         req_type = clean_text(filters.get("item_type"))
         if req_type in SPEC_DEFINITIONS:
             ws.title = SPEC_DEFINITIONS[req_type]["sheet_name"]
-            _populate_inventory_worksheet(ws, req_type, [])
+            _populate_inventory_worksheet(ws, req_type, [], as_of_date=as_of_date)
         else:
             ws.title = "Inventory Report"
-            _populate_inventory_worksheet(ws, None, [])
+            _populate_inventory_worksheet(ws, None, [], as_of_date=as_of_date)
     else:
         first_sheet_used = False
         for t in active_types:
@@ -214,12 +222,12 @@ def export_inventory_xlsx(filters: dict) -> bytes:
                 first_sheet_used = True
             else:
                 ws = wb.create_sheet(sheet_title)
-            _populate_inventory_worksheet(ws, t, grouped[t])
+            _populate_inventory_worksheet(ws, t, grouped[t], as_of_date=as_of_date)
 
         if extra_items:
             ws = wb.active if not first_sheet_used else wb.create_sheet("Other Items")
             ws.title = "Other Items"
-            _populate_inventory_worksheet(ws, None, extra_items)
+            _populate_inventory_worksheet(ws, None, extra_items, as_of_date=as_of_date)
 
     buf = BytesIO()
     wb.save(buf)

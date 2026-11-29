@@ -20,6 +20,7 @@ from ims.jalali import (
     format_jalali_datetime,
     gregorian_to_jalali,
     jalali_to_gregorian,
+    parse_filter_date_to_tehran_range,
 )
 
 
@@ -1190,6 +1191,151 @@ class IMSEndToEndTestCase(unittest.TestCase):
             json={"name": "اورینگ نسوز", "parent_id": custom_root["id"], "spec_type": "nut"},
         )
         self.assertEqual(change_spec_bad.status_code, 409)
+
+    def test_11_historical_inventory_as_of_date(self):
+        self.login_admin()
+        cat_res = self._get_category_by_path("Electronic > Resistor")["id"]
+        db = self.app.extensions["db"]
+
+        from datetime import timedelta
+        d1_ts = parse_filter_date_to_tehran_range("1405/01/10")[0] + timedelta(hours=10)
+        d2_ts = parse_filter_date_to_tehran_range("1405/02/15")[0] + timedelta(hours=14)
+        d3_ts = parse_filter_date_to_tehran_range("1405/03/20")[0] + timedelta(hours=12)
+        d4_ts = parse_filter_date_to_tehran_range("1405/03/25")[0] + timedelta(hours=11)
+
+        with db.transaction() as cur:
+            cur.execute("SELECT id FROM app_user WHERE user_name = 'admin';")
+            admin_id = cur.fetchone()["id"]
+
+            # Create HIST-ITEM-1 on 1405/01/10 with OPENING 100 @ 1000, then PURCHASE_IN 100 @ 2000 on 1405/02/15,
+            # then OUT 50 + SCRAP_OUT 10 on 1405/03/20.
+            cur.execute(
+                """
+                INSERT INTO item (item_code, category_id, location, created_at)
+                VALUES ('HIST-ITEM-1', %s, 'H1', %s)
+                RETURNING id;
+                """,
+                (cat_res, d1_ts),
+            )
+            item1_id = cur.fetchone()["id"]
+            cur.execute(
+                "INSERT INTO electronic_item (item_id, model, package_size) VALUES (%s, '10k', '0603');",
+                (item1_id,),
+            )
+
+            cur.execute(
+                """
+                INSERT INTO inventory_transaction (user_id, item_id, quantity, transaction_type, price, created_at)
+                VALUES (%s, %s, 100, 'OPENING', 1000, %s);
+                """,
+                (admin_id, item1_id, d1_ts),
+            )
+            cur.execute(
+                """
+                INSERT INTO inventory_transaction (user_id, item_id, quantity, transaction_type, price, created_at)
+                VALUES (%s, %s, 100, 'PURCHASE_IN', 2000, %s);
+                """,
+                (admin_id, item1_id, d2_ts),
+            )
+            cur.execute(
+                """
+                INSERT INTO inventory_transaction (user_id, item_id, quantity, transaction_type, price, created_at)
+                VALUES (%s, %s, 50, 'OUT', NULL, %s);
+                """,
+                (admin_id, item1_id, d3_ts),
+            )
+            cur.execute(
+                """
+                INSERT INTO inventory_transaction (user_id, item_id, quantity, transaction_type, price, created_at)
+                VALUES (%s, %s, 10, 'SCRAP_OUT', NULL, %s);
+                """,
+                (admin_id, item1_id, d3_ts + timedelta(minutes=5)),
+            )
+
+            # Create HIST-LATER-2 later on 1405/03/25 with OPENING 20 @ 5000 (must NOT appear on 1405/02/15!)
+            cur.execute(
+                """
+                INSERT INTO item (item_code, category_id, location, created_at)
+                VALUES ('HIST-LATER-2', %s, 'H2', %s)
+                RETURNING id;
+                """,
+                (cat_res, d4_ts),
+            )
+            item2_id = cur.fetchone()["id"]
+            cur.execute(
+                "INSERT INTO electronic_item (item_id, model, package_size) VALUES (%s, '22k', '0805');",
+                (item2_id,),
+            )
+            cur.execute(
+                """
+                INSERT INTO inventory_transaction (user_id, item_id, quantity, transaction_type, price, created_at)
+                VALUES (%s, %s, 20, 'OPENING', 5000, %s);
+                """,
+                (admin_id, item2_id, d4_ts),
+            )
+
+            # Verify wac_after & lpc_after snapshots stored directly in inventory_transaction
+            cur.execute(
+                """
+                SELECT transaction_type, stock_after, wac_after, lpc_after
+                  FROM inventory_transaction
+                 WHERE item_id = %s
+                 ORDER BY created_at ASC, id ASC;
+                """,
+                (item1_id,),
+            )
+            tx_rows = cur.fetchall()
+            self.assertEqual(len(tx_rows), 4)
+            self.assertEqual(tx_rows[0]["stock_after"], 100)
+            self.assertAlmostEqual(float(tx_rows[0]["wac_after"]), 1000.0)
+            self.assertEqual(tx_rows[1]["stock_after"], 200)
+            self.assertAlmostEqual(float(tx_rows[1]["wac_after"]), 1500.0)
+            self.assertAlmostEqual(float(tx_rows[1]["lpc_after"]), 2000.0)
+            self.assertEqual(tx_rows[3]["stock_after"], 140)
+            self.assertAlmostEqual(float(tx_rows[3]["wac_after"]), 1500.0)
+            self.assertAlmostEqual(float(tx_rows[3]["lpc_after"]), 2000.0)
+
+        # Query as_of_date = 1405/01/10 -> only HIST-ITEM-1 (qty=100, wac=1000, lpc=1000)
+        r1 = self.client.get("/api/items?as_of_date=1405/01/10").get_json()
+        self.assertEqual(r1["as_of_date"], "1405/01/10")
+        self.assertEqual([it["item_code"] for it in r1["items"]], ["HIST-ITEM-1"])
+        self.assertEqual(r1["items"][0]["quantity"], 100)
+        self.assertAlmostEqual(r1["items"][0]["weighted_avg_cost"], 1000.0)
+        self.assertAlmostEqual(r1["summary"]["wac_known_value"], 100000.0)
+
+        # Query as_of_date = 1405/02/15 -> HIST-ITEM-1 (qty=200, wac=1500, lpc=2000), HIST-LATER-2 excluded
+        r2 = self.client.get("/api/items?as_of_date=1405/02/15").get_json()
+        self.assertEqual([it["item_code"] for it in r2["items"]], ["HIST-ITEM-1"])
+        self.assertEqual(r2["items"][0]["quantity"], 200)
+        self.assertAlmostEqual(r2["items"][0]["weighted_avg_cost"], 1500.0)
+        self.assertAlmostEqual(r2["items"][0]["last_purchase_cost"], 2000.0)
+        self.assertAlmostEqual(r2["summary"]["wac_known_value"], 300000.0)
+        self.assertAlmostEqual(r2["summary"]["lpc_known_value"], 400000.0)
+
+        # Query as_of_date = 1405/03/25 -> both historical items present, qty=140 + 20 = 160
+        r4 = self.client.get("/api/items?as_of_date=1405/03/25&in_stock_only=true").get_json()
+        self.assertEqual({it["item_code"] for it in r4["items"]}, {"HIST-ITEM-1", "HIST-LATER-2"})
+        self.assertEqual(r4["summary"]["total_quantity"], 160)
+        # 140 * 1500 + 20 * 5000 = 210000 + 100000 = 310000
+        self.assertAlmostEqual(r4["summary"]["wac_known_value"], 310000.0)
+
+        # Invalid as_of_date returns HTTP 400
+        bad_date = self.client.get("/api/items?as_of_date=1405/12/30")
+        self.assertEqual(bad_date.status_code, 400)
+
+        # Export historical inventory as of 1405/02/15 -> verify filename and workbook contents
+        exp_hist = self.client.get("/api/export/inventory?as_of_date=1405/02/15")
+        self.assertEqual(exp_hist.status_code, 200)
+        self.assertIn("inventory_report_as_of_14050215.xlsx", exp_hist.headers["Content-Disposition"])
+        wb_hist = load_workbook(BytesIO(exp_hist.data))
+        ws_hist = wb_hist.active
+        self.assertEqual(ws_hist.cell(row=2, column=1).value, "HIST-ITEM-1")
+        self.assertEqual(ws_hist.cell(row=ws_hist.max_row, column=ws_hist.max_column).value.startswith("As of Date: 1405/02/15"), True)
+
+        # Verify /reports UI exposes historical Jalali controls and valuation summary bar
+        reports_html = self.client.get("/reports").get_data(as_text=True)
+        for token in ("r-as-of-date", "r-dl-as-of", "ex-as-of-date", "ex-in-stock-only", "ex-valuation-bar"):
+            self.assertIn(token, reports_html)
 
 
 if __name__ == "__main__":

@@ -185,6 +185,8 @@ erDiagram
         BIGINT stock_before
         BIGINT stock_after
         NUMERIC unit_cost_snapshot
+        NUMERIC wac_after
+        NUMERIC lpc_after
         NUMERIC transaction_cost_snapshot
         TIMESTAMPTZ created_at
         VARCHAR created_at_jalali
@@ -237,7 +239,8 @@ erDiagram
 1. **Six Independent Import Flows (`/excel`)**: Each component type (`electronic_item`, `screw`, `nut`, `spacer`, `washer`, `o_ring`) has an independent upload dropzone, downloadable styled template (`GET /api/import/template/<item_type>`), interactive column mapping UI, dry-run validation preview, and atomic row confirmation (`item` + matching spec table + optional `OPENING` transaction).
 2. **Inventory & Transaction Exports (`/reports`, `/transactions`)**:
    - Single-type inventory export produces a single formatted worksheet with that type's specific technical headers (in `mm` for mechanical specs) + shared inventory columns.
-   - Multi-type inventory export automatically generates one `.xlsx` workbook with separate worksheets per present component type (`Electronic Components`, `Screws`, `Nuts`, `Spacers`, `Washers`, `O-Rings`).
+   - Multi-type inventory export automatically generates one `.xlsx` workbook with separate worksheets per present component type (`Electronic Items`, `Screws`, `Nuts`, `Spacers`, `Washers`, `O-Rings`).
+   - Supports **Point-in-Time Historical Inventory (`as_of_date`)** using stored `wac_after`, `lpc_after`, and `stock_after` ledger snapshots on `inventory_transaction` to preview and export exact end-of-day stock & Rial/Toman valuations for any Jalali date.
    - All timestamps and filename suffixes use Jalali dates (`created_at_jalali`).
 
 ### Read-Only BOM Cost Calculator (`/bom`)

@@ -11,7 +11,11 @@ from ims.item_specs import (
     resolve_spec_type,
     validate_specs,
 )
-from ims.jalali import format_jalali_datetime
+from ims.jalali import (
+    format_jalali_date,
+    format_jalali_datetime,
+    parse_filter_date_to_tehran_range,
+)
 from ims.utils import (
     clean_text,
     normalize_mounting_type,
@@ -415,6 +419,9 @@ def build_inventory_filter_sql(filters: dict) -> tuple[str, list]:
     if parse_bool_param(filters.get("zero_stock")):
         clauses.append("inv.quantity = 0")
 
+    if parse_bool_param(filters.get("in_stock_only")):
+        clauses.append("inv.quantity > 0")
+
     below_raw = clean_text(filters.get("below_threshold"))
     if below_raw is not None:
         clauses.append("inv.quantity < %s")
@@ -449,7 +456,16 @@ def _build_order_sql(filters: dict) -> str:
 
 
 def list_items(filters: dict, paginate: bool = True) -> dict:
-    """Query items joined with all specification tables, inventory, and category path."""
+    """Query items joined with all specification tables, live or as-of-date inventory, and category path."""
+    as_of_raw = clean_text(filters.get("as_of_date"))
+    as_of_range = (
+        parse_filter_date_to_tehran_range(as_of_raw, "as_of_date")
+        if as_of_raw
+        else None
+    )
+    cutoff_ts = as_of_range[1] if as_of_range else None
+    as_of_jalali = format_jalali_date(as_of_range[0]) if as_of_range else None
+
     where_sql, params = build_inventory_filter_sql(filters)
     order_sql = _build_order_sql(filters)
 
@@ -458,25 +474,77 @@ def list_items(filters: dict, paginate: bool = True) -> dict:
     page_size = max(1, min(page_size, 200))
     offset = (page - 1) * page_size
 
+    if cutoff_ts is not None:
+        cte_sql = f"""
+            {CAT_INFO_CTE},
+            as_of_tx AS (
+                SELECT DISTINCT ON (t.item_id)
+                    t.item_id,
+                    t.stock_after AS quantity,
+                    t.wac_after AS weighted_avg_cost,
+                    t.lpc_after AS last_purchase_cost,
+                    t.created_at AS updated_at
+                  FROM inventory_transaction t
+                 WHERE t.created_at < %s
+                 ORDER BY t.item_id, t.created_at DESC, t.id DESC
+            ),
+            inv_state AS (
+                SELECT
+                    i.id AS item_id,
+                    COALESCE(atx.quantity, 0)::BIGINT AS quantity,
+                    atx.weighted_avg_cost,
+                    atx.last_purchase_cost,
+                    COALESCE(atx.updated_at, i.created_at) AS updated_at
+                  FROM item i
+                  LEFT JOIN as_of_tx atx ON atx.item_id = i.id
+                 WHERE i.created_at < %s OR atx.item_id IS NOT NULL
+            )
+        """
+        inv_join_sql = "JOIN inv_state inv ON inv.item_id = i.id"
+        cte_params: list = [cutoff_ts, cutoff_ts]
+    else:
+        cte_sql = CAT_INFO_CTE
+        inv_join_sql = "JOIN inventory inv ON inv.item_id = i.id"
+        cte_params = []
+
     db = get_db()
     with db.cursor() as cur:
         count_sql = f"""
-            {CAT_INFO_CTE}
-            SELECT COUNT(*)::INT AS total
+            {cte_sql}
+            SELECT
+                COUNT(*)::INT AS total,
+                COALESCE(SUM(inv.quantity), 0)::BIGINT AS total_quantity,
+                COALESCE(
+                    SUM(inv.quantity::NUMERIC * inv.weighted_avg_cost)
+                    FILTER (WHERE inv.quantity > 0 AND inv.weighted_avg_cost IS NOT NULL),
+                    0
+                ) AS wac_known_value,
+                COUNT(*) FILTER (
+                    WHERE inv.quantity > 0 AND inv.weighted_avg_cost IS NULL
+                )::INT AS wac_missing_cost_items,
+                COALESCE(
+                    SUM(inv.quantity::NUMERIC * inv.last_purchase_cost)
+                    FILTER (WHERE inv.quantity > 0 AND inv.last_purchase_cost IS NOT NULL),
+                    0
+                ) AS lpc_known_value,
+                COUNT(*) FILTER (
+                    WHERE inv.quantity > 0 AND inv.last_purchase_cost IS NULL
+                )::INT AS lpc_missing_cost_items
               FROM item i
-              JOIN inventory inv ON inv.item_id = i.id
+              {inv_join_sql}
               JOIN cat_info ci ON ci.id = i.category_id
               {ITEM_SPECS_JOIN_SQL}
             {where_sql};
         """
-        cur.execute(count_sql, tuple(params))
-        total = cur.fetchone()["total"]
+        cur.execute(count_sql, tuple(cte_params + params))
+        agg = cur.fetchone()
+        total = agg["total"]
 
         limit_sql = "LIMIT %s OFFSET %s" if paginate else ""
-        query_params = list(params) + ([page_size, offset] if paginate else [])
+        query_params = cte_params + list(params) + ([page_size, offset] if paginate else [])
 
         data_sql = f"""
-            {CAT_INFO_CTE}
+            {cte_sql}
             SELECT
                 i.id,
                 i.item_code,
@@ -505,7 +573,7 @@ def list_items(filters: dict, paginate: bool = True) -> dict:
                 END AS total_lpc_value,
                 {ITEM_SPECS_SELECT_SQL}
             FROM item i
-            JOIN inventory inv ON inv.item_id = i.id
+            {inv_join_sql}
             JOIN cat_info ci ON ci.id = i.category_id
             {ITEM_SPECS_JOIN_SQL}
             {where_sql}
@@ -529,6 +597,17 @@ def list_items(filters: dict, paginate: bool = True) -> dict:
         "page": page if paginate else 1,
         "page_size": page_size if paginate else total,
         "total_pages": total_pages,
+        "as_of_date": as_of_jalali,
+        "summary": {
+            "total_items": total,
+            "total_quantity": agg["total_quantity"],
+            "wac_known_value": agg["wac_known_value"],
+            "wac_missing_cost_items": agg["wac_missing_cost_items"],
+            "wac_complete": agg["wac_missing_cost_items"] == 0,
+            "lpc_known_value": agg["lpc_known_value"],
+            "lpc_missing_cost_items": agg["lpc_missing_cost_items"],
+            "lpc_complete": agg["lpc_missing_cost_items"] == 0,
+        },
     }
 
 
@@ -593,6 +672,8 @@ def get_item_detail(item_id: int, tx_limit: int = 50) -> dict:
                 t.stock_before,
                 t.stock_after,
                 t.unit_cost_snapshot,
+                t.wac_after,
+                t.lpc_after,
                 t.transaction_cost_snapshot,
                 t.created_at,
                 t.created_at_jalali,

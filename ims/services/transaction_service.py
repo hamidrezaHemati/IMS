@@ -82,6 +82,7 @@ def process_single_transaction(
                 RETURNING
                     id, user_id, item_id, quantity, transaction_type, price,
                     stock_before, stock_after, unit_cost_snapshot,
+                    wac_after, lpc_after,
                     transaction_cost_snapshot, created_at, created_at_jalali, description;
                 """,
                 (user_id, item_id, quantity, clean_type, price, clean_desc),
@@ -440,6 +441,8 @@ def list_transactions(filters: dict, paginate: bool = True) -> dict:
                 t.stock_before,
                 t.stock_after,
                 t.unit_cost_snapshot,
+                t.wac_after,
+                t.lpc_after,
                 t.transaction_cost_snapshot,
                 t.created_at,
                 t.created_at_jalali,

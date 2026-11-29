@@ -66,6 +66,9 @@ _CHECK_CONSTRAINT_MESSAGES = {
     "chk_transaction_quantity": "Transaction quantity must be a positive integer.",
     "chk_transaction_type": "Unsupported transaction type.",
     "chk_transaction_price_nonnegative": "Price cannot be negative.",
+    "chk_transaction_snapshot_nonnegative": "Cost snapshot cannot be negative.",
+    "chk_transaction_wac_after_nonnegative": "Post-transaction weighted average cost cannot be negative.",
+    "chk_transaction_lpc_after_nonnegative": "Post-transaction last purchase cost cannot be negative.",
     "chk_transaction_price_by_type": "Price is required for PURCHASE_IN and must be omitted for outgoing transactions.",
 }
 

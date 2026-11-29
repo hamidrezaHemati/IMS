@@ -394,6 +394,8 @@ def create_tables(cur):
         stock_before                BIGINT NOT NULL,
         stock_after                 BIGINT NOT NULL,
         unit_cost_snapshot          NUMERIC(18,4) NULL,
+        wac_after                   NUMERIC(18,4) NULL,
+        lpc_after                   NUMERIC(18,4) NULL,
         transaction_cost_snapshot   NUMERIC(24,4)
             GENERATED ALWAYS AS (
                 quantity::NUMERIC * unit_cost_snapshot
@@ -436,6 +438,18 @@ def create_tables(cur):
             CHECK (
                 unit_cost_snapshot IS NULL
                 OR unit_cost_snapshot >= 0
+            ),
+
+        CONSTRAINT chk_transaction_wac_after_nonnegative
+            CHECK (
+                wac_after IS NULL
+                OR wac_after >= 0
+            ),
+
+        CONSTRAINT chk_transaction_lpc_after_nonnegative
+            CHECK (
+                lpc_after IS NULL
+                OR lpc_after >= 0
             ),
 
         CONSTRAINT chk_transaction_stock_values
@@ -501,7 +515,7 @@ def create_tables(cur):
         ON o_ring(inner_diameter, outer_diameter, cross_section);
 
     CREATE INDEX IF NOT EXISTS idx_transaction_item_created
-        ON inventory_transaction(item_id, created_at DESC);
+        ON inventory_transaction(item_id, created_at DESC, id DESC);
 
     CREATE INDEX IF NOT EXISTS idx_transaction_user_created
         ON inventory_transaction(user_id, created_at DESC);
@@ -661,7 +675,7 @@ def create_triggers(cur):
 
     /*
      * 2) Validate a transaction, lock its inventory row, and calculate
-     *    stock_before, stock_after, and unit_cost_snapshot.
+     *    stock_before, stock_after, unit_cost_snapshot, wac_after, and lpc_after.
      *
      * The SELECT ... FOR UPDATE serializes concurrent stock movements
      * for the same item.
@@ -674,6 +688,8 @@ def create_triggers(cur):
         v_quantity       BIGINT;
         v_wac            NUMERIC(18,4);
         v_last_purchase  NUMERIC(18,4);
+        v_new_wac        NUMERIC(18,4);
+        v_new_last       NUMERIC(18,4);
     BEGIN
         IF NEW.quantity IS NULL OR NEW.quantity <= 0 THEN
             RAISE EXCEPTION 'Transaction quantity must be a positive integer.';
@@ -747,6 +763,35 @@ def create_triggers(cur):
             NEW.unit_cost_snapshot := v_wac;
         END IF;
 
+        /*
+         * Calculate post-transaction WAC and LPC so historical as-of-date
+         * inventory valuation queries remain O(1) per item from ledger rows.
+         */
+        v_new_wac := v_wac;
+        v_new_last := v_last_purchase;
+
+        IF NEW.transaction_type IN ('OPENING', 'PURCHASE_IN', 'ADJUSTMENT_IN') THEN
+            IF NEW.price IS NOT NULL THEN
+                IF NEW.stock_before = 0 THEN
+                    v_new_wac := NEW.price;
+                ELSIF v_wac IS NOT NULL THEN
+                    v_new_wac := ROUND((
+                        (NEW.stock_before::NUMERIC * v_wac)
+                        + (NEW.quantity::NUMERIC * NEW.price)
+                    ) / NEW.stock_after::NUMERIC, 4);
+                ELSE
+                    v_new_wac := NULL;
+                END IF;
+            END IF;
+
+            IF NEW.transaction_type = 'PURCHASE_IN'
+               OR (NEW.transaction_type = 'OPENING' AND NEW.price IS NOT NULL) THEN
+                v_new_last := NEW.price;
+            END IF;
+        END IF;
+
+        NEW.wac_after := v_new_wac;
+        NEW.lpc_after := v_new_last;
         NEW.created_at := COALESCE(NEW.created_at, CURRENT_TIMESTAMP);
         NEW.created_at_jalali := fn_to_jalali_timestamp(NEW.created_at);
 
@@ -771,63 +816,15 @@ def create_triggers(cur):
     RETURNS TRIGGER
     LANGUAGE plpgsql
     AS $$
-    DECLARE
-        v_old_wac       NUMERIC(18,4);
-        v_new_wac       NUMERIC(18,4);
-        v_old_last      NUMERIC(18,4);
-        v_new_last      NUMERIC(18,4);
     BEGIN
-        SELECT weighted_avg_cost, last_purchase_cost
-          INTO v_old_wac, v_old_last
-          FROM inventory
-         WHERE item_id = NEW.item_id
-         FOR UPDATE;
-
-        v_new_wac := v_old_wac;
-        v_new_last := v_old_last;
-
-        IF NEW.transaction_type IN ('OPENING', 'PURCHASE_IN', 'ADJUSTMENT_IN') THEN
-
-            IF NEW.price IS NOT NULL THEN
-                IF NEW.stock_before = 0 THEN
-                    /*
-                     * When stock was zero, the incoming priced quantity
-                     * establishes the new weighted average.
-                     */
-                    v_new_wac := NEW.price;
-
-                ELSIF v_old_wac IS NOT NULL THEN
-                    /*
-                     * Standard weighted-average calculation.
-                     */
-                    v_new_wac := (
-                        (NEW.stock_before::NUMERIC * v_old_wac)
-                        + (NEW.quantity::NUMERIC * NEW.price)
-                    ) / NEW.stock_after::NUMERIC;
-
-                ELSE
-                    /*
-                     * Existing stock has unknown value. Do not invent a WAC.
-                     */
-                    v_new_wac := NULL;
-                END IF;
-            END IF;
-
-            IF NEW.transaction_type = 'PURCHASE_IN'
-               OR (NEW.transaction_type = 'OPENING' AND NEW.price IS NOT NULL) THEN
-                v_new_last := NEW.price;
-            END IF;
-
-        END IF;
-
         /*
-         * OUT, ADJUSTMENT_OUT, and SCRAP_OUT do not change either cost field.
-         * If stock reaches zero, WAC is deliberately retained.
+         * OUT, ADJUSTMENT_OUT, and SCRAP_OUT preserve wac_after and lpc_after
+         * even if stock reaches zero.
          */
         UPDATE inventory
            SET quantity = NEW.stock_after,
-               weighted_avg_cost = v_new_wac,
-               last_purchase_cost = v_new_last,
+               weighted_avg_cost = NEW.wac_after,
+               last_purchase_cost = NEW.lpc_after,
                updated_at = CURRENT_TIMESTAMP
          WHERE item_id = NEW.item_id;
 
