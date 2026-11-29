@@ -1,9 +1,11 @@
 """Items and inventory query/CRUD API endpoints."""
 
-from flask import Blueprint, jsonify, request
-from ims.auth import login_required
+from flask import Blueprint, current_app, jsonify, request, send_file
+from ims.auth import get_current_user, login_required
+from ims.db import AppError
 from ims.item_specs import get_public_schema
-from ims.services import item_service
+from ims.services import assembly_service, item_service
+from ims.utils import parse_bool_param
 
 bp = Blueprint("api_items", __name__, url_prefix="/api/items")
 
@@ -48,3 +50,64 @@ def update_item(item_id: int):
     data = request.get_json(silent=True) or {}
     item = item_service.update_item(item_id, data)
     return jsonify({"item": item})
+
+
+@bp.post("/<int:item_id>/files/<string:file_kind>")
+@login_required
+def upload_custom_file(item_id: int, file_kind: str):
+    uploaded = request.files.get("file")
+    item = item_service.save_custom_part_file(
+        item_id=item_id,
+        file_kind=file_kind,
+        uploaded_file=uploaded,
+        files_dir=current_app.config["ITEM_FILES_DIR"],
+    )
+    return jsonify({"item": item})
+
+
+@bp.get("/<int:item_id>/files/<string:file_kind>")
+@login_required
+def download_custom_file(item_id: int, file_kind: str):
+    abs_path, dl_name, mimetype = item_service.get_custom_part_file(
+        item_id=item_id,
+        file_kind=file_kind,
+        files_dir=current_app.config["ITEM_FILES_DIR"],
+    )
+    force_download = parse_bool_param(request.args.get("download")) or file_kind.lower() == "step"
+    return send_file(
+        abs_path,
+        mimetype=mimetype,
+        as_attachment=force_download,
+        download_name=dl_name,
+    )
+
+
+@bp.delete("/<int:item_id>/files/<string:file_kind>")
+@login_required
+def remove_custom_file(item_id: int, file_kind: str):
+    item = item_service.delete_custom_part_file(
+        item_id=item_id,
+        file_kind=file_kind,
+        files_dir=current_app.config["ITEM_FILES_DIR"],
+    )
+    return jsonify({"item": item})
+
+
+@bp.post("/<int:item_id>/assemble")
+@login_required
+def assemble_units(item_id: int):
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    serials_raw = data.get("serial_numbers")
+    if serials_raw is None and data.get("serial_number") is not None:
+        serials_raw = [data.get("serial_number")]
+    if serials_raw is None:
+        raise AppError("serial_numbers or serial_number is required.")
+
+    result = assembly_service.assemble_item_units(
+        user_id=user["id"],
+        item_id=item_id,
+        serial_numbers_raw=serials_raw,
+        notes=data.get("notes"),
+    )
+    return jsonify(result), 201

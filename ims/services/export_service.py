@@ -4,6 +4,7 @@ from decimal import Decimal
 from io import BytesIO
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from ims.db import get_db
 from ims.item_specs import SPEC_DEFINITIONS, SPEC_TYPES_ORDER
 from ims.jalali import format_jalali_datetime
 from ims.services.item_service import list_items
@@ -38,6 +39,49 @@ def _auto_fit(ws) -> None:
         ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 44)
 
 
+def _attach_assembly_export_details(assembly_items: list[dict]) -> None:
+    """Batch-load BOM components and in-stock serial numbers for exported assembled items."""
+    ids = [int(it["id"]) for it in assembly_items if it.get("id")]
+    if not ids:
+        return
+
+    bom_by_id: dict[int, list[str]] = {iid: [] for iid in ids}
+    serials_by_id: dict[int, list[str]] = {iid: [] for iid in ids}
+
+    db = get_db()
+    with db.cursor() as cur:
+        cur.execute(
+            """
+            SELECT aic.assembled_item_id, ci.item_code, aic.quantity
+              FROM assembled_item_component aic
+              JOIN item ci ON ci.id = aic.component_item_id
+             WHERE aic.assembled_item_id = ANY(%s)
+             ORDER BY aic.assembled_item_id, LOWER(ci.item_code), ci.id;
+            """,
+            (ids,),
+        )
+        for row in cur.fetchall():
+            bom_by_id[row["assembled_item_id"]].append(f"{row['item_code']} x{row['quantity']}")
+
+        cur.execute(
+            """
+            SELECT assembled_item_id, serial_number
+              FROM assembled_item_unit
+             WHERE assembled_item_id = ANY(%s)
+               AND status = 'IN_STOCK'
+             ORDER BY assembled_item_id, created_at ASC, id ASC;
+            """,
+            (ids,),
+        )
+        for row in cur.fetchall():
+            serials_by_id[row["assembled_item_id"]].append(row["serial_number"])
+
+    for it in assembly_items:
+        iid = int(it["id"])
+        it["_bom_summary"] = ", ".join(bom_by_id.get(iid, ()))
+        it["_serials_summary"] = ", ".join(serials_by_id.get(iid, ()))
+
+
 def _populate_inventory_worksheet(
     ws,
     spec_type: str | None,
@@ -47,12 +91,19 @@ def _populate_inventory_worksheet(
     """Populate a single inventory worksheet tailored to spec_type's columns."""
     spec_fields = SPEC_DEFINITIONS[spec_type]["fields"] if spec_type in SPEC_DEFINITIONS else []
     spec_headers = [f["excel_header"] for f in spec_fields]
+    extra_type_headers: list[str] = []
+    if spec_type == "custom_part":
+        extra_type_headers = ["PDF Drawing", "STEP File"]
+    elif spec_type == "assembled_item":
+        extra_type_headers = ["Components (BOM)", "In-Stock Serial Numbers"]
+        _attach_assembly_export_details(items)
 
     headers = [
         "Item Code",
         "Category",
         "Subcategory",
         *spec_headers,
+        *extra_type_headers,
         "Location",
         "Current Quantity",
         "Weighted Avg Cost (Rial)",
@@ -70,7 +121,8 @@ def _populate_inventory_worksheet(
     _style_header(ws, 1, len(headers))
 
     spec_offset = 3  # Item Code, Category, Subcategory
-    loc_col = spec_offset + len(spec_fields) + 1
+    total_spec_cols = len(spec_fields) + len(extra_type_headers)
+    loc_col = spec_offset + total_spec_cols + 1
     qty_col = loc_col + 1
     cost_start_col = qty_col + 1
     cost_end_col = qty_col + 8  # inclusive (8 Rial/Toman columns)
@@ -115,11 +167,24 @@ def _populate_inventory_worksheet(
             else:
                 spec_cells.append(raw_v if raw_v is not None else "")
 
+        extra_cells: list = []
+        if spec_type == "custom_part":
+            extra_cells = [
+                specs.get("pdf_original_name") or ("Yes" if specs.get("has_pdf") else ""),
+                specs.get("step_original_name") or ("Yes" if specs.get("has_step") else ""),
+            ]
+        elif spec_type == "assembled_item":
+            extra_cells = [
+                item.get("_bom_summary", ""),
+                item.get("_serials_summary", ""),
+            ]
+
         ws.append([
             item["item_code"],
             item["category_name"] or "",
             item["subcategory_name"] or "",
             *spec_cells,
+            *extra_cells,
             item["location"],
             qty,
             float(wac) if wac is not None else None,
@@ -155,7 +220,7 @@ def _populate_inventory_worksheet(
         f"TOTAL ({len(items)} items)",
         "",
         "",
-        *([""] * len(spec_fields)),
+        *([""] * total_spec_cols),
         "",
         total_qty,
         "",

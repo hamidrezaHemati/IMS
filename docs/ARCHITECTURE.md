@@ -65,14 +65,16 @@ flowchart TD
 
 ## 2. Multi-Table Database Architecture & ERD
 
-The primary schema reference is [database_init.py](file:///e:/works/YaraSystem/IMS%20-%20inventory%20management%20system/IMS/database_init.py). The `item` table holds shared component metadata (`id`, `item_code`, `category_id`, `location`, `description`, `created_at`), while type-specific technical attributes live in six strict `1:1` specification tables (`ON DELETE CASCADE`, `ON UPDATE RESTRICT`) keyed by `item_id` as `PRIMARY KEY`:
+The primary schema reference is [database_init.py](file:///e:/works/YaraSystem/IMS%20-%20inventory%20management%20system/IMS/database_init.py). The `item` table holds shared component metadata (`id`, `item_code`, `category_id`, `location`, `description`, `created_at`), while type-specific technical attributes live in eight strict `1:1` specification tables (`ON DELETE CASCADE`, `ON UPDATE RESTRICT`) keyed by `item_id` as `PRIMARY KEY`:
 
 - **`electronic_item`** (`Electronic > *`): `model` (nullable), `package_size`, `mounting_type` (`SMD`/`DIP`), `voltage`, `material`.
 - **`spacer`** (`Mechanical > Spacer`): `diameter` (`NUMERIC(10,3) > 0`), `length` (`NUMERIC(10,3) > 0`), `material` (`STAINLESS_STEEL`/`PLASTIC`), `spacer_type` (`F`/`H`).
 - **`screw`** (`Mechanical > Screw`): `diameter`, `length`, `material` (`STAINLESS_STEEL`/`BLACK`/`WHITE`), `head_type` (`سرخزینه`, `آلنی`, `قارچی`, `مغزی`), `drive_type` (`چهارسو`, `آلنی`).
-- **`nut`** (`Mechanical > Nut`): `diameter`, `material` (`STAINLESS_STEEL`/`IRON`).
-- **`washer`** (`Mechanical > Washer`): `diameter`, `material` (`PAPER`/`STAINLESS_STEEL`/`IRON`), `washer_type` (`PLAIN`/`SPRING`).
+- **`nut`** (`Mechanical > Nut`): `diameter`, `material` (`STAINLESS_STEEL`/`IRON`/`PLASTIC`).
+- **`washer`** (`Mechanical > Washer`): `diameter`, `material` (`PAPER`/`STAINLESS_STEEL`/`IRON`/`PLASTIC`), `washer_type` (`PLAIN`/`SPRING`).
 - **`o_ring`** (`Mechanical > O-Ring`): `inner_diameter`, `outer_diameter` (`CHECK (outer_diameter > inner_diameter)`), `cross_section NUMERIC(10,3) GENERATED ALWAYS AS ((outer_diameter - inner_diameter) / 2) STORED`, `material` (`NBR`/`VITON`/`SILICONE`).
+- **`custom_part`** (`ساختگی > *`): `name` (`VARCHAR(150) NOT NULL`), `material` (free text `VARCHAR(100) NULL`), optional design files stored on disk (`pdf_file`, `pdf_original_name`, `step_file`, `step_original_name`).
+- **`assembled_item`** (`اسمبلی > *`): `name` (`VARCHAR(150) NOT NULL`), paired with relational child tables **`assembled_item_component`** (BOM component `item_id` + `quantity > 0` with recursive cycle prevention) and **`assembled_item_unit`** (per-unit unique `serial_number`, `status` in `IN_STOCK`/`OUT`/`SCRAPPED`, computed `unit_cost`, and `build_transaction_id`/`out_transaction_id`).
 
 ### Entity-Relationship Diagram
 
@@ -166,6 +168,41 @@ erDiagram
         VARCHAR material
     }
 
+    custom_part {
+        BIGINT item_id PK
+        VARCHAR name
+        VARCHAR material
+        TEXT pdf_file
+        VARCHAR pdf_original_name
+        TEXT step_file
+        VARCHAR step_original_name
+    }
+
+    assembled_item {
+        BIGINT item_id PK
+        VARCHAR name
+    }
+
+    assembled_item_component {
+        BIGINT id PK
+        BIGINT assembled_item_id FK
+        BIGINT component_item_id FK
+        BIGINT quantity
+    }
+
+    assembled_item_unit {
+        BIGINT id PK
+        BIGINT assembled_item_id FK
+        VARCHAR serial_number UK
+        VARCHAR status
+        NUMERIC unit_cost
+        BIGINT build_transaction_id FK
+        BIGINT out_transaction_id FK
+        TIMESTAMPTZ created_at
+        VARCHAR created_at_jalali
+        TEXT notes
+    }
+
     inventory {
         BIGINT id PK
         BIGINT item_id UK
@@ -204,6 +241,11 @@ erDiagram
     item ||--o| nut : "1:1 specs"
     item ||--o| washer : "1:1 specs"
     item ||--o| o_ring : "1:1 specs"
+    item ||--o| custom_part : "1:1 specs + CAD/PDF files"
+    item ||--o| assembled_item : "1:1 specs"
+    assembled_item ||--o{ assembled_item_component : "BOM recipe"
+    item ||--o{ assembled_item_component : "used as component"
+    assembled_item ||--o{ assembled_item_unit : "serialized units"
     item ||--|| inventory : "1:1 auto-created by trigger"
     app_user ||--o{ inventory_transaction : "records"
     item ||--o{ inventory_transaction : "stock movements"
@@ -231,15 +273,17 @@ erDiagram
 ## 3. Core Business Logic
 
 ### Shared Inventory Ledger & Multiple Item Types
-- **Shared Stock & Transactions**: All 6 item types share a single `item` identity, a single `inventory` row per item, and a single immutable `inventory_transaction` ledger (`OPENING`, `PURCHASE_IN`, `ADJUSTMENT_IN`, `OUT`, `ADJUSTMENT_OUT`, `SCRAP_OUT`). Mixed carts containing both Electronic and Mechanical components execute in one `/api/transactions/bulk` batch.
+- **Shared Stock & Transactions**: All 8 item types share a single `item` identity, a single `inventory` row per item, and a single immutable `inventory_transaction` ledger (`OPENING`, `PURCHASE_IN`, `ADJUSTMENT_IN`, `ASSEMBLY_IN`, `OUT`, `ADJUSTMENT_OUT`, `SCRAP_OUT`, `ASSEMBLY_OUT`).
+- **Serialized Assembly Builds (`ASSEMBLY_OUT` + `ASSEMBLY_IN`)**: Building one or more unique serialized units of an `assembled_item` (`POST /api/items/<id>/assemble`) atomically deducts each BOM component via `ASSEMBLY_OUT` (with assembly `item_code` + `serial_number` in `description`), calculates `unit_cost = SUM(component_qty * component_wac)` (or `NULL` if any component lacks WAC), records incoming assembly stock via `ASSEMBLY_IN`, and inserts unique `assembled_item_unit` rows.
+- **Custom Design Files**: `custom_part` items support `.pdf` drawing and `.step`/`.stp` 3D CAD attachments stored under `instance/item_files/<item_id>/` and served via `/api/items/<id>/files/{pdf,step}`.
 - **Dimensions & Measurements**: Mechanical dimensions (`diameter`, `length`, `inner_diameter`, `outer_diameter`, `cross_section`) are always stored as strict numeric `NUMERIC(10,3)` values representing millimeters (`mm`). String labels like `M5` or `10mm` are rejected; `o_ring.cross_section` is read-only / PostgreSQL-generated.
 - **Currency**: All monetary inputs and database values (`price`, `weighted_avg_cost`, `last_purchase_cost`, snapshots) are denominated in Iranian Rial (IRR); the UI displays both Rial and Toman equivalents (`1 Toman = 10 Rials`), using `قیمت میانگین`.
 
 ### Type-Aware Excel Import, Templates & Multi-Sheet Export
-1. **Six Independent Import Flows (`/excel`)**: Each component type (`electronic_item`, `screw`, `nut`, `spacer`, `washer`, `o_ring`) has an independent upload dropzone, downloadable styled template (`GET /api/import/template/<item_type>`), interactive column mapping UI, dry-run validation preview, and atomic row confirmation (`item` + matching spec table + optional `OPENING` transaction).
+1. **Eight Independent Import Flows (`/excel`)**: Each component type (`electronic_item`, `screw`, `nut`, `spacer`, `washer`, `o_ring`, `custom_part`, `assembled_item`) has an independent upload dropzone, downloadable styled template (`GET /api/import/template/<item_type>`), interactive column mapping UI, dry-run validation preview, and atomic row confirmation (`item` + matching spec table + optional `OPENING` transaction).
 2. **Inventory & Transaction Exports (`/reports`, `/transactions`)**:
    - Single-type inventory export produces a single formatted worksheet with that type's specific technical headers (in `mm` for mechanical specs) + shared inventory columns.
-   - Multi-type inventory export automatically generates one `.xlsx` workbook with separate worksheets per present component type (`Electronic Items`, `Screws`, `Nuts`, `Spacers`, `Washers`, `O-Rings`).
+   - Multi-type inventory export automatically generates one `.xlsx` workbook with separate worksheets per present component type (`Electronic Items`, `Screws`, `Nuts`, `Spacers`, `Washers`, `O-Rings`, `Custom Parts`, `Assembled Items`).
    - Supports **Point-in-Time Historical Inventory (`as_of_date`)** using stored `wac_after`, `lpc_after`, and `stock_after` ledger snapshots on `inventory_transaction` to preview and export exact end-of-day stock & Rial/Toman valuations for any Jalali date.
    - All timestamps and filename suffixes use Jalali dates (`created_at_jalali`).
 
@@ -259,7 +303,7 @@ erDiagram
 | **Schema & Config** | [database_init.py](file:///e:/works/YaraSystem/IMS%20-%20inventory%20management%20system/IMS/database_init.py), [ims/__init__.py](file:///e:/works/YaraSystem/IMS%20-%20inventory%20management%20system/IMS/ims/__init__.py), [ims/config.py](file:///e:/works/YaraSystem/IMS%20-%20inventory%20management%20system/IMS/ims/config.py), [ims/db.py](file:///e:/works/YaraSystem/IMS%20-%20inventory%20management%20system/IMS/ims/db.py) |
 | **Shared Domain Utilities** | [ims/item_specs.py](file:///e:/works/YaraSystem/IMS%20-%20inventory%20management%20system/IMS/ims/item_specs.py), [ims/utils.py](file:///e:/works/YaraSystem/IMS%20-%20inventory%20management%20system/IMS/ims/utils.py), [ims/jalali.py](file:///e:/works/YaraSystem/IMS%20-%20inventory%20management%20system/IMS/ims/jalali.py), [ims/auth.py](file:///e:/works/YaraSystem/IMS%20-%20inventory%20management%20system/IMS/ims/auth.py) |
 | **HTML Pages (`pages.py`)** | `GET /login`, `/`, `/inventory`, `/transactions/new`, `/bom`, `/transactions`, `/reports`, `/excel` (admin), `/users` (admin), `/settings` |
-| **Items API (`api_items.py`)** | `GET /api/items/spec-schema`, `GET/POST /api/items`, `GET /api/items/filter-options`, `GET/PUT /api/items/<id>` |
+| **Items API (`api_items.py`)** | `GET /api/items/spec-schema`, `GET/POST /api/items`, `GET /api/items/filter-options`, `GET/PUT /api/items/<id>`, `POST/GET/DELETE /api/items/<id>/files/<kind>`, `POST /api/items/<id>/assemble` |
 | **Categories & Auth APIs** | `/api/categories/*`, `/api/auth/*`, `/api/roles`, `/api/users/*` |
 | **Transactions & Dashboard APIs** | `/api/transactions`, `/api/transactions/bulk`, `/api/dashboard/summary`, `/api/reports/analytics` |
 | **Import, BOM & Export APIs** | `GET /api/import/template/<item_type>`, `POST /api/import/{upload,inspect,preview,confirm}`, `POST /api/bom/{inspect,calculate,export}`, `GET /api/export/{inventory,transactions}` |

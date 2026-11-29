@@ -32,6 +32,7 @@ def create_transaction():
         quantity_raw=data.get("quantity"),
         price_raw=data.get("price"),
         description=data.get("description"),
+        serial_numbers=data.get("serial_numbers"),
     )
     return jsonify(result), 201
 

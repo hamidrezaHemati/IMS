@@ -16,6 +16,8 @@ SPEC_TYPES_ORDER = (
     "spacer",
     "washer",
     "o_ring",
+    "custom_part",
+    "assembled_item",
 )
 
 _ELECTRONIC_ROOT_KEYS = {
@@ -34,6 +36,44 @@ _MECHANICAL_ROOT_KEYS = {
     "مکانیکی",
     "قطعات مکانیک",
     "قطعات مکانیکی",
+}
+
+_CUSTOM_PART_KEYS = {
+    "custom",
+    "custom part",
+    "custom parts",
+    "custom_part",
+    "fabricated",
+    "ساختگی",
+    "قطعه ساختگی",
+    "قطعات ساختگی",
+    "سفارشی",
+    "قطعات سفارشی",
+    "کاستوم",
+    "قطعه کاستوم",
+    "قطعات کاستوم",
+    "تراشکاری",
+    "قطعات تراشکاری",
+}
+
+_ASSEMBLED_ITEM_KEYS = {
+    "assembled",
+    "assembly",
+    "assembled item",
+    "assembled items",
+    "assembled_item",
+    "اسمبل",
+    "اسمبلی",
+    "قطعه اسمبل",
+    "قطعه اسمبلی",
+    "قطعات اسمبل",
+    "قطعات اسمبلی",
+    "قطعه اسمبل شده",
+    "قطعه اسمبل‌شده",
+    "قطعات اسمبل شده",
+    "قطعات اسمبل‌شده",
+    "مونتاژ",
+    "قطعات مونتاژ",
 }
 
 _MECHANICAL_LEAF_MAP = {
@@ -533,6 +573,61 @@ SPEC_DEFINITIONS: dict[str, dict] = {
             },
         ],
     },
+    "custom_part": {
+        "key": "custom_part",
+        "table": "custom_part",
+        "root_category": "ساختگی",
+        "default_subcategory": "قطعه ساختگی",
+        "sheet_name": "Custom Parts",
+        "label_fa": "قطعه ساختگی",
+        "label_en": "Custom Parts",
+        "fields": [
+            {
+                "name": "name",
+                "label_fa": "نام قطعه",
+                "label_en": "Part Name",
+                "kind": "text",
+                "required": True,
+                "max_len": 150,
+                "placeholder": "مثلاً براکت آلومینیومی موتور",
+                "excel_header": "Part Name",
+                "excel_aliases": ("name", "part_name", "part name", "نام", "نام قطعه"),
+            },
+            {
+                "name": "material",
+                "label_fa": "جنس / متریال",
+                "label_en": "Material",
+                "kind": "text",
+                "required": False,
+                "max_len": 100,
+                "placeholder": "مثلاً آلومینیوم 6061، استیل 304، پلکسی...",
+                "excel_header": "Material",
+                "excel_aliases": ("material", "جنس", "متریال"),
+            },
+        ],
+    },
+    "assembled_item": {
+        "key": "assembled_item",
+        "table": "assembled_item",
+        "root_category": "اسمبلی",
+        "default_subcategory": "قطعه اسمبل‌شده",
+        "sheet_name": "Assembled Items",
+        "label_fa": "قطعه اسمبل‌شده",
+        "label_en": "Assembled Items",
+        "fields": [
+            {
+                "name": "name",
+                "label_fa": "نام اسمبلی",
+                "label_en": "Assembly Name",
+                "kind": "text",
+                "required": True,
+                "max_len": 150,
+                "placeholder": "مثلاً مجموعه محرک محور Z",
+                "excel_header": "Assembly Name",
+                "excel_aliases": ("name", "assembly_name", "assembly name", "نام", "نام اسمبلی"),
+            },
+        ],
+    },
 }
 
 
@@ -559,7 +654,7 @@ def resolve_spec_type(
     is_leaf: bool = True,
     explicit_spec_type: str | None = None,
 ) -> str | None:
-    """Map category metadata/hierarchy names dynamically to one of the 6 spec table keys."""
+    """Map category metadata/hierarchy names dynamically to one of the spec table keys."""
     if not is_leaf:
         return None
     if explicit_spec_type in SPEC_DEFINITIONS:
@@ -571,7 +666,13 @@ def resolve_spec_type(
     if root_key in _ELECTRONIC_ROOT_KEYS:
         return "electronic_item"
     if root_key in _MECHANICAL_ROOT_KEYS:
-        return _MECHANICAL_LEAF_MAP.get(leaf_key)
+        mech = _MECHANICAL_LEAF_MAP.get(leaf_key)
+        if mech:
+            return mech
+    if root_key in _CUSTOM_PART_KEYS or leaf_key in _CUSTOM_PART_KEYS:
+        return "custom_part"
+    if root_key in _ASSEMBLED_ITEM_KEYS or leaf_key in _ASSEMBLED_ITEM_KEYS:
+        return "assembled_item"
     return None
 
 
@@ -616,7 +717,10 @@ def validate_specs(spec_type: str, raw_specs: dict | None) -> dict:
             val = raw.get("size")
 
         if kind == "text":
-            cleaned[fname] = clean_text(val, max_len=field.get("max_len"))
+            cleaned_val = clean_text(val, max_len=field.get("max_len"))
+            if field.get("required") and not cleaned_val:
+                raise AppError(f"{field['label_en']} is required.")
+            cleaned[fname] = cleaned_val
         elif kind == "mm":
             if field.get("required"):
                 cleaned[fname] = parse_positive_mm(val, field["label_en"])
@@ -737,6 +841,23 @@ def build_spec_summary(spec_type: str | None, specs: dict | None) -> str:
             parts.append(_option_label_fa("o_ring", "material", specs["material"]))
         return " • ".join(parts) or "—"
 
+    if spec_type == "custom_part":
+        parts = []
+        if specs.get("name"):
+            parts.append(str(specs["name"]))
+        if specs.get("material"):
+            parts.append(f"جنس: {specs['material']}")
+        return " • ".join(parts) or "—"
+
+    if spec_type == "assembled_item":
+        name = specs.get("name")
+        if not name:
+            return "—"
+        comp_count = specs.get("component_count")
+        if comp_count is not None and comp_count != "":
+            return f"{name} ({comp_count} زیرقطعه)"
+        return str(name)
+
     return "—"
 
 
@@ -751,6 +872,8 @@ def build_display_name(
         if specs.get("package_size"):
             return f"{specs['model']} ({specs['package_size']})"
         return str(specs["model"])
+    if spec_type in ("custom_part", "assembled_item") and specs and specs.get("name"):
+        return str(specs["name"])
     summary = build_spec_summary(spec_type, specs)
     if summary != "—":
         return f"{subcategory_name}: {summary}" if subcategory_name else summary

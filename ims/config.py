@@ -64,12 +64,15 @@ def build_flask_config(test_config: dict | None = None) -> dict:
     )
     upload_dir = instance_dir / "uploads"
     upload_dir.mkdir(parents=True, exist_ok=True)
+    item_files_dir = instance_dir / "item_files"
+    item_files_dir.mkdir(parents=True, exist_ok=True)
 
     config = {
         "SECRET_KEY": _load_or_create_secret_key(instance_dir),
         "INSTANCE_DIR": str(instance_dir),
         "UPLOAD_DIR": str(upload_dir),
-        "MAX_CONTENT_LENGTH": 16 * 1024 * 1024,  # 16 MB max upload
+        "ITEM_FILES_DIR": str(item_files_dir),
+        "MAX_CONTENT_LENGTH": 50 * 1024 * 1024,  # 50 MB max upload (supports CAD STEP files)
         "SESSION_COOKIE_HTTPONLY": True,
         "SESSION_COOKIE_SAMESITE": "Lax",
         "JSON_SORT_KEYS": False,

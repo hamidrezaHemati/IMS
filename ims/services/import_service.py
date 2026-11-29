@@ -19,12 +19,13 @@ from ims.services.category_service import (
     resolve_category_for_spec_type,
     resolve_category_plan_names,
 )
-from ims.services.item_service import upsert_spec_row
+from ims.services.item_service import sync_assembly_components, upsert_spec_row
 from ims.utils import (
     clean_text,
     normalize_persian_text,
     parse_nonnegative_int,
     parse_optional_price,
+    parse_positive_int,
     resolve_uploaded_xlsx,
 )
 
@@ -61,6 +62,13 @@ def _build_type_fields_meta(item_type: str) -> list[dict]:
             "label": label,
             "required": bool(f.get("required")),
             "aliases": f.get("excel_aliases", (f["name"],)),
+        })
+    if item_type == "assembled_item":
+        fields.append({
+            "key": "components",
+            "label": "زیرقطعات اسمبلی (کد:تعداد)",
+            "required": False,
+            "aliases": ("components", "bom", "items", "زیرقطعات", "اجزا"),
         })
     fields.extend([
         {"key": "location", "label": "محل نگهداری / کشو", "required": True, "aliases": COMMON_FIELD_ALIASES["location"]},
@@ -223,6 +231,28 @@ def generate_import_template_xlsx(item_type: str) -> bytes:
             "price": 90000,
             "description": "cross_section = (outer - inner)/2 is calculated automatically",
         },
+        "custom_part": {
+            "item_code": "CST-BRK-01",
+            "category": "ساختگی",
+            "sub_category": "قطعه ساختگی",
+            "name": "براکت آلومینیومی موتور",
+            "material": "آلومینیوم 6061",
+            "location": "C1-01",
+            "quantity": 10,
+            "price": 1500000,
+            "description": "PDF and STEP design files can be uploaded from the item modal",
+        },
+        "assembled_item": {
+            "item_code": "ASM-DRV-01",
+            "category": "اسمبلی",
+            "sub_category": "قطعه اسمبل‌شده",
+            "name": "مجموعه محرک محور Z",
+            "components": "CST-BRK-01:1, SCR-4X12-HEX:4",
+            "location": "A1-01",
+            "quantity": 0,
+            "price": "",
+            "description": "Use Build Assembly to produce serialized units with auto component deduction",
+        },
     }[item_type]
 
     wb = Workbook()
@@ -272,6 +302,10 @@ def generate_import_template_xlsx(item_type: str) -> bytes:
         elif k == "category":
             rule = (
                 f"Optional main category in any language (defaults to '{defn['root_category']}' if omitted)"
+            )
+        elif k == "components":
+            rule = (
+                "Optional comma-separated CODE:QTY pairs for BOM components (e.g. RES-1K:2, SCR-4X12:4). Quantity defaults to 1."
             )
         else:
             rule = f["label"]
@@ -402,6 +436,37 @@ def _load_existing_items_map(cur, item_codes: list[str]) -> dict[str, dict]:
     return {row["item_code"]: dict(row) for row in cur.fetchall()}
 
 
+def _parse_import_components(raw_val, self_code: str | None) -> list[dict] | None:
+    """Parse 'CODE1:2, CODE2:4' BOM component specification strings for Excel import."""
+    cleaned = clean_text(raw_val)
+    if not cleaned:
+        return None
+    normalized = cleaned.replace("،", ",").replace(";", ",").replace("\n", ",")
+    parts = [p.strip() for p in normalized.split(",") if p.strip()]
+    if not parts:
+        return None
+
+    parsed: list[dict] = []
+    seen_codes: set[str] = set()
+    for part in parts:
+        if ":" in part:
+            code_part, qty_part = part.rsplit(":", 1)
+            comp_code = clean_text(code_part, max_len=80)
+            qty = parse_positive_int(qty_part.strip(), "component quantity")
+        else:
+            comp_code = clean_text(part, max_len=80)
+            qty = 1
+        if not comp_code:
+            raise AppError("Invalid empty component item_code in components column.")
+        if self_code and comp_code == self_code:
+            raise AppError(f"Assembly '{self_code}' cannot reference itself in components.")
+        if comp_code in seen_codes:
+            raise AppError(f"Duplicate component '{comp_code}' in components column.")
+        seen_codes.add(comp_code)
+        parsed.append({"item_code": comp_code, "quantity": qty})
+    return parsed
+
+
 def preview_import(
     upload_id: str,
     upload_dir: str | Path,
@@ -522,10 +587,22 @@ def preview_import(
             if quantity == 0 and price is not None:
                 warnings.append("Price will not apply because quantity is 0 (no OPENING transaction created).")
         except AppError as exc:
+            price = None
             errors.append(exc.message)
+
+        parsed_components = None
+        if item_type == "assembled_item":
+            try:
+                parsed_components = _parse_import_components(get_col("components"), item_code)
+            except AppError as exc:
+                errors.append(exc.message)
 
         if item_code:
             code_occurrences.setdefault(item_code, []).append(row_num)
+
+        spec_summary = build_spec_summary(item_type, clean_specs) if clean_specs else "—"
+        if item_type == "assembled_item" and clean_specs.get("name") and parsed_components:
+            spec_summary = f"{clean_specs['name']} ({len(parsed_components)} زیرقطعه)"
 
         parsed_rows.append({
             "row_number": row_num,
@@ -533,7 +610,8 @@ def preview_import(
             "category": resolved_cat,
             "sub_category": resolved_sub,
             "specs": clean_specs,
-            "spec_summary": build_spec_summary(item_type, clean_specs) if clean_specs else "—",
+            "components": parsed_components,
+            "spec_summary": spec_summary,
             "location": location,
             "quantity": quantity,
             "price": price,
@@ -549,11 +627,31 @@ def preview_import(
         for r in parsed_rows
         if r["item_code"] and r["item_code"] not in duplicate_codes and not r["errors"]
     ]
+    referenced_comp_codes = sorted({
+        c["item_code"]
+        for r in parsed_rows
+        if r.get("components")
+        for c in r["components"]
+    })
 
     db = get_db()
     with db.cursor() as cur:
         existing_items = _load_existing_items_map(cur, candidate_codes)
         existing_roots, existing_children = _load_existing_categories_map(cur)
+        existing_comp_codes: set[str] = set()
+        if referenced_comp_codes:
+            cur.execute("SELECT item_code FROM item WHERE item_code = ANY(%s);", (referenced_comp_codes,))
+            existing_comp_codes = {r["item_code"] for r in cur.fetchall()}
+
+    for row in parsed_rows:
+        if row.get("components"):
+            missing_refs = [
+                c["item_code"] for c in row["components"] if c["item_code"] not in existing_comp_codes
+            ]
+            if missing_refs:
+                row["errors"].append(
+                    f"Referenced component item_code(s) not found: {', '.join(missing_refs)}."
+                )
 
     preview_rows = []
     category_pairs_to_apply: list[tuple[str, str]] = []
@@ -657,6 +755,7 @@ def preview_import(
             "category": row["category"],
             "sub_category": row["sub_category"],
             "specs": row["specs"],
+            "components": row.get("components"),
             "spec_summary": row["spec_summary"],
             "location": row["location"],
             "quantity": row["quantity"],
@@ -849,6 +948,10 @@ def confirm_import(
                     )
                     item_id = cur.fetchone()["id"]
                     upsert_spec_row(cur, item_type, item_id, row["specs"])
+                    if item_type == "assembled_item" and row.get("components") is not None:
+                        sync_assembly_components(
+                            cur, item_id, row["components"], require_non_empty=False
+                        )
 
                     tx_id = None
                     if row["quantity"] > 0:
@@ -903,6 +1006,10 @@ def confirm_import(
                     )
                     item_id = cur.fetchone()["id"]
                     upsert_spec_row(cur, item_type, item_id, row["specs"])
+                    if item_type == "assembled_item" and row.get("components") is not None:
+                        sync_assembly_components(
+                            cur, item_id, row["components"], require_non_empty=False
+                        )
                     updated_count += 1
                     results.append({
                         "row_number": row["row_number"],

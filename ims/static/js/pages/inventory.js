@@ -1,7 +1,8 @@
 import { apiFetch, buildQuery } from "../api.js";
-import { openCategoryModal, openItemModal } from "../modals.js";
+import { openBuildAssemblyModal, openCategoryModal, openItemModal } from "../modals.js";
 import {
   collectDynamicFilterParams,
+  customFileBadgesHtml,
   formatSpecTextHtml,
   getSpecSchema,
   inferFilterModeFromSelects,
@@ -202,12 +203,17 @@ async function loadItems(page = 1) {
           <td class="mono"><strong>${escapeHtml(it.item_code)}</strong></td>
           <td>${escapeHtml(it.category_name || "—")}</td>
           <td>${itemSubcategoryBadge(it.subcategory_name, it.item_type)}</td>
-          <td>${formatSpecTextHtml(it.spec_summary || it.display_name)}</td>
+          <td>${formatSpecTextHtml(it.spec_summary || it.display_name)} ${customFileBadgesHtml(it)}</td>
           <td>${escapeHtml(it.location)}</td>
           <td class="text-right">${stockBadge(it.quantity)}</td>
           <td class="text-right num">${fmtPriceHtml(it.weighted_avg_cost, "نامشخص")}</td>
           <td class="text-right num">${fmtPriceHtml(it.last_purchase_cost, "نامشخص")}</td>
           <td class="text-right" style="white-space:nowrap;">
+            ${
+              it.item_type === "assembled_item"
+                ? `<button type="button" class="btn btn-sm btn-accent" data-build-item="${it.id}">ساخت</button> `
+                : ""
+            }
             <button type="button" class="btn btn-sm" data-edit-item="${it.id}">ویرایش</button>
           </td>
         </tr>`
@@ -240,6 +246,11 @@ async function loadItems(page = 1) {
             <div><span class="text-muted">آخرین خرید:</span> <span class="num">${fmtPriceInline(it.last_purchase_cost, "نامشخص")}</span></div>
           </div>
           <div style="display:flex;gap:8px;justify-content:flex-end;">
+            ${
+              it.item_type === "assembled_item"
+                ? `<button type="button" class="btn btn-sm btn-accent" data-build-item="${it.id}">ساخت</button>`
+                : ""
+            }
             <button type="button" class="btn btn-sm" data-view-item="${it.id}">جزئیات</button>
             <button type="button" class="btn btn-sm" data-edit-item="${it.id}">ویرایش</button>
           </div>
@@ -248,6 +259,19 @@ async function loadItems(page = 1) {
         .join("");
 
       const bindItem = (id) => items.find((x) => x.id === id);
+
+      document.querySelectorAll("[data-build-item]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const target = bindItem(Number(btn.dataset.buildItem));
+          if (target) {
+            openBuildAssemblyModal({
+              item: target,
+              onBuilt: () => loadItems(currentPage),
+            });
+          }
+        });
+      });
 
       document.querySelectorAll("[data-edit-item]").forEach((btn) => {
         btn.addEventListener("click", (e) => {
@@ -334,6 +358,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
     syncInventorySpecFilters();
     await loadItems(1);
+    window.addEventListener("ims:inventory-changed", () => {
+      loadItems(currentPage);
+      refreshCategories();
+    });
   } catch (err) {
     toast(err.message, "error");
   }

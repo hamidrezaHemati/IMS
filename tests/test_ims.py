@@ -262,7 +262,16 @@ class IMSEndToEndTestCase(unittest.TestCase):
         schema = schema_resp.get_json()
         self.assertEqual(
             schema["order"],
-            ["electronic_item", "screw", "nut", "spacer", "washer", "o_ring"],
+            [
+                "electronic_item",
+                "screw",
+                "nut",
+                "spacer",
+                "washer",
+                "o_ring",
+                "custom_part",
+                "assembled_item",
+            ],
         )
         elec_fields = {f["name"]: f for f in schema["types"]["electronic_item"]["fields"]}
         self.assertIn("package_size", elec_fields)
@@ -1336,6 +1345,311 @@ class IMSEndToEndTestCase(unittest.TestCase):
         reports_html = self.client.get("/reports").get_data(as_text=True)
         for token in ("r-as-of-date", "r-dl-as-of", "ex-as-of-date", "ex-in-stock-only", "ex-valuation-bar"):
             self.assertIn(token, reports_html)
+
+    def test_12_custom_parts_files_and_serialized_assemblies(self):
+        self.login_admin()
+
+        # 1) Create categories for custom_part and assembled_item (multilingual support)
+        custom_root = self.client.post("/api/categories", json={"name": "قطعات ساختگی"}).get_json()["category"]
+        custom_leaf = self.client.post(
+            "/api/categories",
+            json={"name": "بدنه فلزی", "parent_id": custom_root["id"], "spec_type": "custom_part"},
+        ).get_json()["category"]
+        self.assertEqual(custom_leaf["spec_type"], "custom_part")
+
+        asm_root = self.client.post("/api/categories", json={"name": "قطعات اسمبلی"}).get_json()["category"]
+        asm_leaf = self.client.post(
+            "/api/categories",
+            json={"name": "ماژول مکانیکی", "parent_id": asm_root["id"], "spec_type": "assembled_item"},
+        ).get_json()["category"]
+        self.assertEqual(asm_leaf["spec_type"], "assembled_item")
+
+        # 2) Create custom_part with name + free-text material
+        cp_resp = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "CST-CHASSIS-01",
+                "category_id": custom_leaf["id"],
+                "location": "C-10",
+                "specs": {
+                    "name": "شاسی آلومینیومی CNC",
+                    "material": "آلومینیوم 7075 آنودایز مشکی",
+                },
+                "description": "ساخت کارگاه تراشکاری",
+            },
+        )
+        self.assertEqual(cp_resp.status_code, 201, cp_resp.get_data(as_text=True))
+        cp_item = cp_resp.get_json()["item"]
+        cp_id = cp_item["id"]
+        self.assertEqual(cp_item["item_type"], "custom_part")
+        self.assertEqual(cp_item["specs"]["name"], "شاسی آلومینیومی CNC")
+        self.assertEqual(cp_item["specs"]["material"], "آلومینیوم 7075 آنودایز مشکی")
+        self.assertFalse(cp_item["specs"]["has_pdf"])
+        self.assertFalse(cp_item["specs"]["has_step"])
+
+        # Reject invalid extension
+        bad_file_resp = self.client.post(
+            f"/api/items/{cp_id}/files/pdf",
+            data={"file": (BytesIO(b"hello"), "notes.txt")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(bad_file_resp.status_code, 400)
+
+        # Upload valid PDF + STEP design files
+        pdf_bytes = b"%PDF-1.4\n%fake drawing\n%%EOF"
+        step_bytes = b"ISO-10303-21;\nHEADER;\nENDSEC;\nEND-ISO-10303-21;"
+        up_pdf = self.client.post(
+            f"/api/items/{cp_id}/files/pdf",
+            data={"file": (BytesIO(pdf_bytes), "chassis_rev2.pdf")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(up_pdf.status_code, 200)
+        self.assertTrue(up_pdf.get_json()["item"]["specs"]["has_pdf"])
+
+        up_step = self.client.post(
+            f"/api/items/{cp_id}/files/step",
+            data={"file": (BytesIO(step_bytes), "chassis_rev2.step")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(up_step.status_code, 200)
+        up_step_item = up_step.get_json()["item"]
+        self.assertTrue(up_step_item["specs"]["has_pdf"])
+        self.assertTrue(up_step_item["specs"]["has_step"])
+        self.assertEqual(up_step_item["specs"]["pdf_original_name"], "chassis_rev2.pdf")
+        self.assertEqual(up_step_item["specs"]["step_original_name"], "chassis_rev2.step")
+
+        # Download & verify bytes
+        dl_pdf = self.client.get(f"/api/items/{cp_id}/files/pdf")
+        self.assertEqual(dl_pdf.status_code, 200)
+        self.assertEqual(dl_pdf.data, pdf_bytes)
+        dl_step = self.client.get(f"/api/items/{cp_id}/files/step")
+        self.assertEqual(dl_step.status_code, 200)
+        self.assertEqual(dl_step.data, step_bytes)
+
+        # PUT metadata update preserves attached PDF/STEP files
+        upd_cp = self.client.put(
+            f"/api/items/{cp_id}",
+            json={
+                "item_code": "CST-CHASSIS-01",
+                "category_id": custom_leaf["id"],
+                "location": "C-11",
+                "specs": {
+                    "name": "شاسی آلومینیومی CNC سری 2",
+                    "material": "آلومینیوم 7075",
+                },
+            },
+        )
+        self.assertEqual(upd_cp.status_code, 200)
+        upd_item = upd_cp.get_json()["item"]
+        self.assertTrue(upd_item["specs"]["has_pdf"])
+        self.assertTrue(upd_item["specs"]["has_step"])
+
+        # Delete STEP file and verify 404 on download
+        del_step = self.client.delete(f"/api/items/{cp_id}/files/step")
+        self.assertEqual(del_step.status_code, 200)
+        self.assertFalse(del_step.get_json()["item"]["specs"]["has_step"])
+        self.assertEqual(self.client.get(f"/api/items/{cp_id}/files/step").status_code, 404)
+
+        # Search by custom part name and material
+        s_cp = self.client.get("/api/items?item_type=custom_part&search=7075").get_json()
+        self.assertEqual([x["item_code"] for x in s_cp["items"]], ["CST-CHASSIS-01"])
+
+        # 3) Stock components for assembly build
+        # Purchase 10x CST-CHASSIS-01 @ 100000 Rial
+        self.assertEqual(
+            self.client.post(
+                "/api/transactions",
+                json={"item_id": cp_id, "transaction_type": "PURCHASE_IN", "quantity": 10, "price": 100000},
+            ).status_code,
+            201,
+        )
+        # Screw IMP-SCR-1 and Electronic 1003 already have stock & WAC; let's inspect exact current qty & wac
+        screw_item = self.client.get("/api/items?item_code=IMP-SCR-1").get_json()["items"][0]
+        elec_item = self.client.get("/api/items?item_code=1003").get_json()["items"][0]
+        cp_before = self.client.get(f"/api/items/{cp_id}").get_json()["item"]["quantity"]
+        scr_before = screw_item["quantity"]
+        elec_before = elec_item["quantity"]
+
+        expected_unit_cost = (
+            2 * 100000.0
+            + 4 * float(screw_item["weighted_avg_cost"])
+            + 1 * float(elec_item["weighted_avg_cost"])
+        )
+
+        # 4) Create assembled_item with BOM components (2x custom_part + 4x screw + 1x electronic_item)
+        asm_resp = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "ASM-UNIT-01",
+                "category_id": asm_leaf["id"],
+                "location": "A-01",
+                "specs": {"name": "مجموعه شاسی کامل"},
+                "components": [
+                    {"component_item_id": cp_id, "quantity": 2},
+                    {"component_item_id": screw_item["id"], "quantity": 4},
+                    {"component_item_id": elec_item["id"], "quantity": 1},
+                ],
+            },
+        )
+        self.assertEqual(asm_resp.status_code, 201, asm_resp.get_data(as_text=True))
+        asm_item = asm_resp.get_json()["item"]
+        asm_id = asm_item["id"]
+        self.assertEqual(asm_item["item_type"], "assembled_item")
+        self.assertEqual(len(asm_item["components"]), 3)
+        self.assertAlmostEqual(float(asm_item["assembly_cost_estimate"]["unit_cost"]), expected_unit_cost, places=2)
+
+        # Test cycle prevention trigger: B includes ASM-UNIT-01, then updating ASM-UNIT-01 to include B fails
+        asm_b = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "ASM-CYCLE-B",
+                "category_id": asm_leaf["id"],
+                "location": "A-02",
+                "specs": {"name": "مجموعه فرعی"},
+                "components": [{"component_item_id": asm_id, "quantity": 1}],
+            },
+        ).get_json()["item"]
+        cycle_bad = self.client.put(
+            f"/api/items/{asm_id}",
+            json={
+                "item_code": "ASM-UNIT-01",
+                "category_id": asm_leaf["id"],
+                "location": "A-01",
+                "specs": {"name": "مجموعه شاسی کامل"},
+                "components": [{"component_item_id": asm_b["id"], "quantity": 1}],
+            },
+        )
+        self.assertEqual(cycle_bad.status_code, 400)
+
+        # 5) Build 2 serialized units under ASM-UNIT-01
+        build_resp = self.client.post(
+            f"/api/items/{asm_id}/assemble",
+            json={"serial_numbers": ["SN-MOD-001", "SN-MOD-002"], "notes": "سری تولید تست"},
+        )
+        self.assertEqual(build_resp.status_code, 201, build_resp.get_data(as_text=True))
+        build_data = build_resp.get_json()
+        self.assertEqual(len(build_data["built_units"]), 2)
+        self.assertEqual(build_data["item"]["quantity"], 2)
+        self.assertAlmostEqual(float(build_data["item"]["weighted_avg_cost"]), expected_unit_cost, places=2)
+
+        # Check component stocks deducted accurately (2 units * qty)
+        self.assertEqual(self.client.get(f"/api/items/{cp_id}").get_json()["item"]["quantity"], cp_before - 4)
+        self.assertEqual(self.client.get(f"/api/items/{screw_item['id']}").get_json()["item"]["quantity"], scr_before - 8)
+        self.assertEqual(self.client.get(f"/api/items/{elec_item['id']}").get_json()["item"]["quantity"], elec_before - 2)
+
+        # Verify ASSEMBLY_OUT transactions carry assembly item_code + serial_number
+        asm_out_txs = self.client.get("/api/transactions?transaction_type=ASSEMBLY_OUT").get_json()["transactions"]
+        self.assertGreaterEqual(len(asm_out_txs), 6)
+        descs = [t["description"] for t in asm_out_txs]
+        self.assertTrue(any("ASM-UNIT-01" in d and "SN-MOD-001" in d for d in descs))
+        self.assertTrue(any("ASM-UNIT-01" in d and "SN-MOD-002" in d for d in descs))
+
+        # 6) Duplicate serial number rejected (409) and leaves stocks untouched
+        dup_serial_resp = self.client.post(
+            f"/api/items/{asm_id}/assemble",
+            json={"serial_numbers": ["SN-MOD-001"]},
+        )
+        self.assertEqual(dup_serial_resp.status_code, 409)
+        self.assertEqual(self.client.get(f"/api/items/{cp_id}").get_json()["item"]["quantity"], cp_before - 4)
+
+        # 7) Insufficient component stock (attempt 10 units -> requires 20 custom parts when only 6 remain) rolls back atomically
+        short_resp = self.client.post(
+            f"/api/items/{asm_id}/assemble",
+            json={"serial_numbers": [f"SN-SHORT-{i}" for i in range(10)]},
+        )
+        self.assertEqual(short_resp.status_code, 400)
+        self.assertEqual(self.client.get(f"/api/items/{asm_id}").get_json()["item"]["quantity"], 2)
+        self.assertEqual(self.client.get(f"/api/items/{cp_id}").get_json()["item"]["quantity"], cp_before - 4)
+        self.assertEqual(self.client.get(f"/api/items/{screw_item['id']}").get_json()["item"]["quantity"], scr_before - 8)
+
+        # 8) Missing component WAC produces NULL unit_cost on assembly (never treated as 0)
+        unpriced = self.client.get("/api/items?item_code=UNPRICED-1").get_json()["items"][0]
+        asm_unpriced = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "ASM-NOPRICE-1",
+                "category_id": asm_leaf["id"],
+                "location": "A-03",
+                "specs": {"name": "اسمبلی بدون قیمت"},
+                "components": [
+                    {"component_item_id": cp_id, "quantity": 1},
+                    {"component_item_id": unpriced["id"], "quantity": 1},
+                ],
+            },
+        ).get_json()["item"]
+        build_np = self.client.post(
+            f"/api/items/{asm_unpriced['id']}/assemble",
+            json={"serial_numbers": ["SN-NP-001"]},
+        )
+        self.assertEqual(build_np.status_code, 201)
+        self.assertIsNone(build_np.get_json()["built_units"][0]["unit_cost"])
+        self.assertIsNone(build_np.get_json()["item"]["weighted_avg_cost"])
+
+        # 9) Serial-tracked OUT and SCRAP_OUT update unit status
+        out_u1 = self.client.post(
+            "/api/transactions",
+            json={"item_id": asm_id, "transaction_type": "OUT", "quantity": 1, "serial_numbers": ["SN-MOD-001"]},
+        )
+        self.assertEqual(out_u1.status_code, 201)
+        scrap_u2 = self.client.post(
+            "/api/transactions",
+            json={"item_id": asm_id, "transaction_type": "SCRAP_OUT", "quantity": 1, "serial_numbers": ["SN-MOD-002"]},
+        )
+        self.assertEqual(scrap_u2.status_code, 201)
+
+        detail_after = self.client.get(f"/api/items/{asm_id}").get_json()["item"]
+        self.assertEqual(detail_after["quantity"], 0)
+        unit_statuses = {u["serial_number"]: u["status"] for u in detail_after["units"]}
+        self.assertEqual(unit_statuses["SN-MOD-001"], "OUT")
+        self.assertEqual(unit_statuses["SN-MOD-002"], "SCRAPPED")
+
+        # 10) Search by serial_number + multi-sheet Excel export + 8-type templates + Excel import with components
+        by_serial = self.client.get("/api/items?search=SN-MOD-001").get_json()["items"]
+        self.assertEqual([x["item_code"] for x in by_serial], ["ASM-UNIT-01"])
+
+        exp_all = self.client.get("/api/export/inventory")
+        wb_exp = load_workbook(BytesIO(exp_all.data))
+        self.assertIn("Custom Parts", wb_exp.sheetnames)
+        self.assertIn("Assembled Items", wb_exp.sheetnames)
+        cp_headers = [c.value for c in wb_exp["Custom Parts"][1]]
+        self.assertIn("PDF Drawing", cp_headers)
+        self.assertIn("STEP File", cp_headers)
+        asm_headers = [c.value for c in wb_exp["Assembled Items"][1]]
+        self.assertIn("Components (BOM)", asm_headers)
+        self.assertIn("In-Stock Serial Numbers", asm_headers)
+
+        for t_key in ("custom_part", "assembled_item"):
+            tpl = self.client.get(f"/api/import/template/{t_key}")
+            self.assertEqual(tpl.status_code, 200)
+
+        # Import assembled_item via Excel with components column
+        asm_imp_xlsx = _make_xlsx_bytes(
+            ["item_code", "category", "sub_category", "name", "components", "location", "quantity"],
+            [
+                ["ASM-IMP-01", "قطعات اسمبلی", "ماژول مکانیکی", "مجموعه وارداتی", "CST-CHASSIS-01:1, IMP-SCR-1:2", "A-09", 0],
+            ],
+        )
+        up_imp = self.client.post(
+            "/api/import/upload",
+            data={"file": (asm_imp_xlsx, "asm_import.xlsx"), "item_type": "assembled_item"},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(up_imp.status_code, 200)
+        imp_uid = up_imp.get_json()["upload_id"]
+        conf_imp = self.client.post(
+            "/api/import/confirm",
+            json={"upload_id": imp_uid, "item_type": "assembled_item", "existing_policy": "skip"},
+        )
+        self.assertEqual(conf_imp.status_code, 200)
+        self.assertEqual(conf_imp.get_json()["summary"]["created_items"], 1)
+        imp_asm_row = self.client.get("/api/items?item_code=ASM-IMP-01").get_json()["items"][0]
+        imp_asm_detail = self.client.get(f"/api/items/{imp_asm_row['id']}").get_json()["item"]
+        self.assertEqual(len(imp_asm_detail["components"]), 2)
+
+        # Verify transactions page HTML exposes ASSEMBLY_IN and ASSEMBLY_OUT filters
+        tx_html = self.client.get("/transactions").get_data(as_text=True)
+        self.assertIn("ASSEMBLY_IN", tx_html)
+        self.assertIn("ASSEMBLY_OUT", tx_html)
 
 
 if __name__ == "__main__":

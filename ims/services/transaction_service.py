@@ -27,10 +27,12 @@ ALLOWED_TRANSACTION_TYPES = (
     "ADJUSTMENT_IN",
     "ADJUSTMENT_OUT",
     "SCRAP_OUT",
+    "ASSEMBLY_IN",
+    "ASSEMBLY_OUT",
 )
 
-INCOMING_TYPES = ("OPENING", "PURCHASE_IN", "ADJUSTMENT_IN")
-OUTGOING_TYPES = ("OUT", "ADJUSTMENT_OUT", "SCRAP_OUT")
+INCOMING_TYPES = ("OPENING", "PURCHASE_IN", "ADJUSTMENT_IN", "ASSEMBLY_IN")
+OUTGOING_TYPES = ("OUT", "ADJUSTMENT_OUT", "SCRAP_OUT", "ASSEMBLY_OUT")
 
 
 def _validate_tx_inputs(tx_type: str, quantity_raw, price_raw) -> tuple[str, int, Decimal | None]:
@@ -48,10 +50,33 @@ def _validate_tx_inputs(tx_type: str, quantity_raw, price_raw) -> tuple[str, int
 
     if clean_type in OUTGOING_TYPES and price is not None:
         raise AppError(
-            "Price must not be specified for OUT, ADJUSTMENT_OUT, or SCRAP_OUT transactions; cost comes from weighted average cost."
+            "Price must not be specified for OUT, ADJUSTMENT_OUT, SCRAP_OUT, or ASSEMBLY_OUT transactions; cost comes from weighted average cost."
         )
 
     return clean_type, quantity, price
+
+
+def _normalize_optional_serial_list(serial_numbers) -> list[str]:
+    if not serial_numbers:
+        return []
+    if isinstance(serial_numbers, str):
+        raw_list = [s.strip() for s in serial_numbers.replace(",", "\n").splitlines() if s.strip()]
+    elif isinstance(serial_numbers, list):
+        raw_list = [str(s).strip() for s in serial_numbers if s is not None and str(s).strip()]
+    else:
+        raise AppError("serial_numbers must be a list of serial strings.")
+
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for val in raw_list:
+        s = clean_text(val, max_len=100)
+        if not s:
+            continue
+        if s in seen:
+            raise AppError(f"Duplicate serial_number '{s}' in transaction.")
+        seen.add(s)
+        cleaned.append(s)
+    return cleaned
 
 
 def process_single_transaction(
@@ -61,6 +86,7 @@ def process_single_transaction(
     quantity_raw,
     price_raw=None,
     description: str | None = None,
+    serial_numbers=None,
 ) -> dict:
     """Insert one inventory_transaction row inside its own PostgreSQL transaction.
 
@@ -69,10 +95,52 @@ def process_single_transaction(
     """
     clean_type, quantity, price = _validate_tx_inputs(tx_type, quantity_raw, price_raw)
     clean_desc = clean_text(description)
+    serial_list = _normalize_optional_serial_list(serial_numbers)
+
+    if serial_list:
+        if clean_type not in ("OUT", "SCRAP_OUT", "ADJUSTMENT_OUT"):
+            raise AppError("Serial numbers on standard transactions are only supported for outgoing assembly movements.")
+        if len(serial_list) != quantity:
+            raise AppError(
+                f"Selected serial_numbers count ({len(serial_list)}) must match transaction quantity ({quantity})."
+            )
+        serial_note = f"سریال: {', '.join(serial_list)}"
+        if clean_desc:
+            if serial_note not in clean_desc:
+                clean_desc = f"{clean_desc} | {serial_note}"
+        else:
+            clean_desc = serial_note
 
     db = get_db()
     try:
         with db.transaction() as cur:
+            matched_unit_ids: list[int] = []
+            if serial_list:
+                cur.execute(
+                    """
+                    SELECT id, serial_number, status
+                      FROM assembled_item_unit
+                     WHERE assembled_item_id = %s
+                       AND serial_number = ANY(%s)
+                       FOR UPDATE;
+                    """,
+                    (item_id, serial_list),
+                )
+                unit_rows = {r["serial_number"]: dict(r) for r in cur.fetchall()}
+                missing = [s for s in serial_list if s not in unit_rows]
+                if missing:
+                    raise AppError(
+                        f"Serial number(s) not found for this assembled item: {', '.join(missing)}.",
+                        status_code=404,
+                    )
+                unavailable = [s for s in serial_list if unit_rows[s]["status"] != "IN_STOCK"]
+                if unavailable:
+                    raise AppError(
+                        f"Serial number(s) are not currently IN_STOCK: {', '.join(unavailable)}.",
+                        status_code=409,
+                    )
+                matched_unit_ids = [unit_rows[s]["id"] for s in serial_list]
+
             cur.execute(
                 """
                 INSERT INTO inventory_transaction (
@@ -88,6 +156,18 @@ def process_single_transaction(
                 (user_id, item_id, quantity, clean_type, price, clean_desc),
             )
             tx_row = dict(cur.fetchone())
+
+            if matched_unit_ids:
+                next_status = "SCRAPPED" if clean_type == "SCRAP_OUT" else "OUT"
+                cur.execute(
+                    """
+                    UPDATE assembled_item_unit
+                       SET status = %s,
+                           out_transaction_id = %s
+                     WHERE id = ANY(%s);
+                    """,
+                    (next_status, tx_row["id"], matched_unit_ids),
+                )
 
             cur.execute(
                 f"""
@@ -367,6 +447,9 @@ def build_transaction_filter_sql(filters: dict) -> tuple[str, list]:
             "COALESCE(nu.material, '') ILIKE %s",
             "COALESCE(wa.material, '') ILIKE %s",
             "COALESCE(ori.material, '') ILIKE %s",
+            "COALESCE(cp.name, '') ILIKE %s",
+            "COALESCE(cp.material, '') ILIKE %s",
+            "COALESCE(asm.name, '') ILIKE %s",
         ]
         clauses.append("(" + " OR ".join(search_exprs) + ")")
         params.extend([like] * len(search_exprs))
