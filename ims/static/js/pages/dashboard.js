@@ -1,5 +1,5 @@
 import { apiFetch } from "../api.js";
-import { getSpecSchema, itemTypeBadge } from "../spec_ui.js";
+import { getSpecSchema, itemSubcategoryBadge } from "../spec_ui.js";
 import {
   escapeHtml,
   fmtDate,
@@ -70,7 +70,7 @@ function renderRecentMovements(list) {
           <div style="min-width:0;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               ${txTypeBadge(tx.transaction_type)}
-              ${tx.item_type ? itemTypeBadge(tx.item_type, tx.item_type_label_fa) : ""}
+              ${itemSubcategoryBadge(tx.subcategory_name, tx.item_type)}
               <strong class="mono">${escapeHtml(tx.item_code)}</strong>
               ${
                 tx.display_name && tx.display_name !== tx.item_code
@@ -79,7 +79,7 @@ function renderRecentMovements(list) {
               }
             </div>
             <div class="text-muted" style="font-size:0.78rem;margin-top:2px;">
-              ${escapeHtml(tx.user_name)} • <span class="ltr">${escapeHtml(fmtDate(tx.created_at_jalali || tx.created_at))}</span>
+              دسته‌بندی: ${escapeHtml(tx.category_name || "—")} • ${escapeHtml(tx.user_name)} • <span class="ltr">${escapeHtml(fmtDate(tx.created_at_jalali || tx.created_at))}</span>
             </div>
           </div>
           <div class="text-right num" style="flex-shrink:0;">
@@ -107,7 +107,7 @@ function renderRecentItems(items) {
         <div data-item-id="${it.id}" class="recent-item-row" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:10px;padding-bottom:8px;border-bottom:1px solid var(--border-color);">
           <div style="min-width:0;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              ${itemTypeBadge(it.item_type, it.item_type_label_fa)}
+              ${itemSubcategoryBadge(it.subcategory_name, it.item_type)}
               <strong class="mono">${escapeHtml(it.item_code)}</strong>
               ${
                 it.display_name && it.display_name !== it.item_code
@@ -115,7 +115,7 @@ function renderRecentItems(items) {
                   : ""
               }
             </div>
-            <div class="text-muted" style="font-size:0.78rem;margin-top:2px;">${escapeHtml(it.category_path)} • محل: ${escapeHtml(it.location)}</div>
+            <div class="text-muted" style="font-size:0.78rem;margin-top:2px;">دسته‌بندی: ${escapeHtml(it.category_name || "—")} • محل: ${escapeHtml(it.location)}</div>
           </div>
           <div>${stockBadge(it.quantity)}</div>
         </div>`

@@ -687,6 +687,8 @@ class IMSEndToEndTestCase(unittest.TestCase):
         self.assertEqual(by_id[item_id]["requested_quantity"], 30)
         self.assertEqual(by_id[mech_item["id"]]["status"], "succeeded")
         self.assertEqual(by_id[mech_item["id"]]["item_type"], "screw")
+        self.assertEqual(by_id[mech_item["id"]]["category_name"], "Mechanical")
+        self.assertEqual(by_id[mech_item["id"]]["subcategory_name"], "Screw")
 
         def attempt_withdraw(_idx):
             with self.app.test_client() as tc:
@@ -868,8 +870,9 @@ class IMSEndToEndTestCase(unittest.TestCase):
             self.assertEqual(resp.status_code, 200, f"Route {route} returned {resp.status_code}")
 
         inv_html = self.client.get("/inventory").get_data(as_text=True)
-        for token in ("f-item-type", "inv-spec-filters", "inv-more-filters-btn", "قیمت میانگین"):
+        for token in ("f-item-type", "inv-spec-filters", "inv-more-filters-btn", "قیمت میانگین", "<th>دسته‌بندی</th>", "<th>نوع</th>"):
             self.assertIn(token, inv_html)
+        self.assertLess(inv_html.index("<th>دسته‌بندی</th>"), inv_html.index("<th>نوع</th>"))
 
         new_tx_html = self.client.get("/transactions/new").get_data(as_text=True)
         for token in (
@@ -891,10 +894,17 @@ class IMSEndToEndTestCase(unittest.TestCase):
         self.assertIn('value="SCRAP_OUT"', tx_hist_html)
         self.assertIn("خروج ضایعات", tx_hist_html)
         self.assertIn("PURCHASE_IN,OUT,ADJUSTMENT_IN,ADJUSTMENT_OUT,SCRAP_OUT", tx_hist_html)
+        self.assertLess(tx_hist_html.index("<th>دسته‌بندی</th>"), tx_hist_html.index("<th>نوع</th>"))
 
         reports_html = self.client.get("/reports").get_data(as_text=True)
-        for token in ("ex-item-type", "ex-spec-filters", "ex-preview-tbody", "scroll-table-8"):
+        for token in ("ex-item-type", "ex-spec-filters", "ex-preview-tbody", "scroll-table-8", "<th>دسته‌بندی</th>", "<th>نوع</th>"):
             self.assertIn(token, reports_html)
+        self.assertLess(reports_html.index("<th>دسته‌بندی</th>"), reports_html.index("<th>نوع</th>"))
+
+        bom_html = self.client.get("/bom").get_data(as_text=True)
+        self.assertIn("<th>دسته‌بندی</th>", bom_html)
+        self.assertIn("<th>نوع</th>", bom_html)
+        self.assertLess(bom_html.index("<th>دسته‌بندی</th>"), bom_html.index("<th>نوع</th>"))
 
         excel_html = self.client.get("/excel").get_data(as_text=True)
         self.assertIn("imp-cards-grid", excel_html)

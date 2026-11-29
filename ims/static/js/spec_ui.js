@@ -26,6 +26,14 @@ export function itemTypeBadge(itemType, labelFa = null) {
   return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
 }
 
+export function itemSubcategoryBadge(subcategoryName, itemType = null) {
+  if (!subcategoryName) {
+    return `<span class="text-muted">—</span>`;
+  }
+  const cls = itemType === "electronic_item" ? "badge-info" : "badge-neutral";
+  return `<span class="badge ${cls}">${escapeHtml(subcategoryName)}</span>`;
+}
+
 export function formatMm(val) {
   if (val === null || val === undefined || val === "") return "";
   const num = Number(val);

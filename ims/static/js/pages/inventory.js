@@ -4,6 +4,7 @@ import {
   collectDynamicFilterParams,
   getSpecSchema,
   inferFilterModeFromSelects,
+  itemSubcategoryBadge,
   itemTypeBadge,
   renderDynamicFilterFields,
   resetDynamicFilterFields,
@@ -198,8 +199,8 @@ async function loadItems(page = 1) {
           (it) => `
         <tr class="clickable" data-row-item="${it.id}">
           <td class="mono"><strong>${escapeHtml(it.item_code)}</strong></td>
-          <td>${itemTypeBadge(it.item_type, it.item_type_label_fa)}</td>
-          <td>${escapeHtml(it.category_path)}</td>
+          <td>${escapeHtml(it.category_name || "—")}</td>
+          <td>${itemSubcategoryBadge(it.subcategory_name, it.item_type)}</td>
           <td>${escapeHtml(it.spec_summary || it.display_name || "—")}</td>
           <td>${escapeHtml(it.location)}</td>
           <td class="text-right">${stockBadge(it.quantity)}</td>
@@ -219,7 +220,7 @@ async function loadItems(page = 1) {
           <div class="mobile-item-head">
             <div>
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                ${itemTypeBadge(it.item_type, it.item_type_label_fa)}
+                ${itemSubcategoryBadge(it.subcategory_name, it.item_type)}
                 <strong class="mono">${escapeHtml(it.item_code)}</strong>
               </div>
               ${
@@ -227,7 +228,7 @@ async function loadItems(page = 1) {
                   ? `<div style="font-weight:600;margin-top:2px;">${escapeHtml(it.display_name)}</div>`
                   : ""
               }
-              <div class="text-muted" style="font-size:0.78rem;">${escapeHtml(it.category_path)}</div>
+              <div class="text-muted" style="font-size:0.78rem;">دسته‌بندی: ${escapeHtml(it.category_name || "—")}</div>
             </div>
             ${stockBadge(it.quantity)}
           </div>

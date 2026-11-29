@@ -260,6 +260,8 @@ def submit_cart_transactions(
             results.append({
                 "item_id": item_id,
                 "item_code": ctx.get("item_code"),
+                "category_name": ctx.get("category_name"),
+                "subcategory_name": ctx.get("subcategory_name"),
                 "item_type": ctx.get("item_type"),
                 "display_name": ctx.get("display_name"),
                 "spec_summary": ctx.get("spec_summary"),
@@ -286,6 +288,8 @@ def submit_cart_transactions(
             results.append({
                 "item_id": item_id,
                 "item_code": inv["item_code"],
+                "category_name": inv.get("category_name"),
+                "subcategory_name": inv.get("subcategory_name"),
                 "item_type": inv.get("item_type"),
                 "display_name": inv.get("display_name"),
                 "spec_summary": inv.get("spec_summary"),
@@ -301,6 +305,8 @@ def submit_cart_transactions(
             results.append({
                 "item_id": item_id,
                 "item_code": ctx.get("item_code"),
+                "category_name": ctx.get("category_name"),
+                "subcategory_name": ctx.get("subcategory_name"),
                 "item_type": ctx.get("item_type"),
                 "display_name": ctx.get("display_name"),
                 "spec_summary": ctx.get("spec_summary"),

@@ -1,6 +1,6 @@
 import { apiFetch } from "./api.js";
 import { formatJalaliDateTime } from "./jalali_datepicker.js";
-import { getSpecSchema, itemTypeBadge, renderSpecDetailCards } from "./spec_ui.js";
+import { getSpecSchema, itemSubcategoryBadge, renderSpecDetailCards } from "./spec_ui.js";
 
 export function escapeHtml(str) {
   if (str === null || str === undefined) return "";
@@ -345,8 +345,12 @@ export async function openItemDetailModal(itemId) {
     body.innerHTML = `
       <div class="spec-grid" style="margin-bottom: 16px;">
         <div class="spec-item">
-          <div class="spec-label">نوع قطعه</div>
-          <div class="spec-val">${itemTypeBadge(item.item_type, item.item_type_label_fa)}</div>
+          <div class="spec-label">دسته‌بندی</div>
+          <div class="spec-val">${escapeHtml(item.category_name || "—")}</div>
+        </div>
+        <div class="spec-item">
+          <div class="spec-label">نوع</div>
+          <div class="spec-val">${itemSubcategoryBadge(item.subcategory_name, item.item_type)}</div>
         </div>
         <div class="spec-item">
           <div class="spec-label">موجودی فعلی</div>
@@ -363,10 +367,6 @@ export async function openItemDetailModal(itemId) {
         <div class="spec-item">
           <div class="spec-label">ارزش کل (بر مبنای قیمت میانگین)</div>
           <div class="spec-val num">${fmtPriceHtml(item.total_wac_value, "نامشخص")}</div>
-        </div>
-        <div class="spec-item">
-          <div class="spec-label">دسته‌بندی</div>
-          <div class="spec-val">${escapeHtml(item.category_path)}</div>
         </div>
         <div class="spec-item">
           <div class="spec-label">محل نگهداری</div>

@@ -4,7 +4,7 @@ import {
   collectDynamicFilterParams,
   getSpecSchema,
   inferFilterModeFromSelects,
-  itemTypeBadge,
+  itemSubcategoryBadge,
   renderDynamicFilterFields,
   resetDynamicFilterFields,
 } from "../spec_ui.js";
@@ -117,7 +117,7 @@ function renderCart() {
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
           <div style="min-width:0;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              ${itemTypeBadge(item.item_type, item.item_type_label_fa)}
+              ${itemSubcategoryBadge(item.subcategory_name, item.item_type)}
               <strong class="mono">${escapeHtml(item.item_code)}</strong>
             </div>
             ${
@@ -125,6 +125,9 @@ function renderCart() {
                 ? `<div class="text-secondary" style="font-size:0.84rem;margin-top:2px;">${escapeHtml(item.display_name)}</div>`
                 : ""
             }
+            <div class="text-muted" style="font-size:0.78rem;margin-top:2px;">
+              دسته‌بندی: ${escapeHtml(item.category_name || "—")} • نوع: ${escapeHtml(item.subcategory_name || "—")}
+            </div>
             <div class="text-muted" style="font-size:0.78rem;margin-top:2px;">
               موجودی: ${stockBadge(item.quantity)} • محل: ${escapeHtml(item.location)}
             </div>
@@ -270,7 +273,8 @@ function openReviewModal() {
       return `
       <tr>
         <td class="mono"><strong>${escapeHtml(item.item_code)}</strong></td>
-        <td>${itemTypeBadge(item.item_type, item.item_type_label_fa)}</td>
+        <td>${escapeHtml(item.category_name || "—")}</td>
+        <td>${itemSubcategoryBadge(item.subcategory_name, item.item_type)}</td>
         <td>${escapeHtml(item.spec_summary || item.display_name || "—")}</td>
         <td class="text-right num"><strong>${fmtQty(quantity)}</strong></td>
         <td class="text-right num">${unitCostCell}</td>
@@ -291,6 +295,7 @@ function openReviewModal() {
           <thead>
             <tr>
               <th>کد قطعه</th>
+              <th>دسته‌بندی</th>
               <th>نوع</th>
               <th>مشخصات فنی</th>
               <th class="text-right">تعداد</th>
@@ -353,16 +358,18 @@ function showResultsModal(res) {
   const s = res.summary || {};
   const rows = (res.results || [])
     .map((r) => {
-      const typeAndSpecs = `${r.item_type ? `${itemTypeBadge(r.item_type)} ` : ""}${escapeHtml(
-        r.spec_summary || r.display_name || "—"
-      )}`;
+      const catCell = escapeHtml(r.category_name || "—");
+      const typeCell = itemSubcategoryBadge(r.subcategory_name, r.item_type);
+      const specsCell = escapeHtml(r.spec_summary || r.display_name || "—");
       if (r.status === "succeeded") {
         const tx = r.transaction;
         return `
         <tr>
           <td><span class="badge badge-success">ثبت شد</span></td>
           <td class="mono"><strong>${escapeHtml(r.item_code)}</strong></td>
-          <td>${typeAndSpecs}</td>
+          <td>${catCell}</td>
+          <td>${typeCell}</td>
+          <td>${specsCell}</td>
           <td class="text-right num">${fmtQty(tx.quantity)}</td>
           <td class="text-right num ltr">${fmtQty(tx.stock_before)} → <strong>${fmtQty(tx.stock_after)}</strong></td>
           <td class="text-right num">${fmtPriceHtml(tx.unit_cost_snapshot, "نامشخص")}</td>
@@ -373,7 +380,9 @@ function showResultsModal(res) {
       <tr>
         <td><span class="badge badge-danger">ناموفق</span></td>
         <td class="mono"><strong>${escapeHtml(r.item_code || r.item_id || "—")}</strong></td>
-        <td>${typeAndSpecs}</td>
+        <td>${catCell}</td>
+        <td>${typeCell}</td>
+        <td>${specsCell}</td>
         <td class="text-right num">${fmtQty(r.requested_quantity)}</td>
         <td class="text-right num">${r.available_quantity !== undefined && r.available_quantity !== null ? `<span class="badge badge-stock-accent num">موجود: ${fmtQty(r.available_quantity)}</span>` : "—"}</td>
         <td class="text-right">—</td>
@@ -402,7 +411,9 @@ function showResultsModal(res) {
             <tr>
               <th>وضعیت</th>
               <th>کد قطعه</th>
-              <th>نوع و مشخصات</th>
+              <th>دسته‌بندی</th>
+              <th>نوع</th>
+              <th>مشخصات فنی</th>
               <th class="text-right">تعداد</th>
               <th class="text-right">تغییر موجودی</th>
               <th class="text-right">بهای واحد</th>
@@ -486,13 +497,13 @@ function renderCatalogRow(it) {
     <div class="cart-item tx-catalog-row" style="flex-direction:row;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;">
       <div style="min-width:200px;flex:1;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          ${itemTypeBadge(it.item_type, it.item_type_label_fa)}
+          ${itemSubcategoryBadge(it.subcategory_name, it.item_type)}
           <strong class="mono">${escapeHtml(it.item_code)}</strong>
           ${hasDistinctName ? `<strong>${escapeHtml(it.display_name)}</strong>` : ""}
           ${stockBadge(it.quantity)}
         </div>
         <div class="text-secondary" style="font-size:0.81rem;margin-top:3px;">
-          ${escapeHtml(it.category_path)} • محل: <strong>${escapeHtml(it.location)}</strong>
+          دسته‌بندی: <strong>${escapeHtml(it.category_name || "—")}</strong> • نوع: <strong>${escapeHtml(it.subcategory_name || "—")}</strong> • محل: <strong>${escapeHtml(it.location)}</strong>
           ${specText && specText !== it.display_name ? ` • ${escapeHtml(specText)}` : ""}
         </div>
         <div class="text-muted" style="font-size:0.79rem;margin-top:2px;">
