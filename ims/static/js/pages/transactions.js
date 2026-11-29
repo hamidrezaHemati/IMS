@@ -1,5 +1,5 @@
 import { apiFetch, buildQuery, downloadExcel } from "../api.js";
-import { itemSubcategoryBadge } from "../spec_ui.js";
+import { formatSpecTextHtml, itemSubcategoryBadge } from "../spec_ui.js";
 import {
   escapeHtml,
   fmtDate,
@@ -41,7 +41,7 @@ function renderTxDesktopRow(t) {
       <td class="mono"><strong>${escapeHtml(t.item_code)}</strong></td>
       <td>${escapeHtml(t.category_name || "—")}</td>
       <td>${itemSubcategoryBadge(t.subcategory_name, t.item_type)}</td>
-      <td>${escapeHtml(t.spec_summary || t.display_name || "—")}</td>
+      <td>${formatSpecTextHtml(t.spec_summary || t.display_name)}</td>
       <td>${escapeHtml(t.user_name)}</td>
       <td class="text-right num"><strong>${fmtQty(t.quantity)}</strong></td>
       <td class="text-right num ltr">${fmtQty(t.stock_before)} → <strong>${fmtQty(t.stock_after)}</strong></td>
@@ -63,7 +63,7 @@ function renderTxMobileCard(t) {
             <strong class="mono">${escapeHtml(t.item_code)}</strong>
           </div>
           <div class="text-muted" style="font-size:0.78rem;margin-top:2px;">دسته‌بندی: ${escapeHtml(t.category_name || "—")} • نوع: ${escapeHtml(t.subcategory_name || "—")}</div>
-          <div style="font-size:0.84rem;margin-top:2px;">${escapeHtml(t.spec_summary || t.display_name || "—")}</div>
+          <div style="font-size:0.84rem;margin-top:2px;">${formatSpecTextHtml(t.spec_summary || t.display_name)}</div>
         </div>
         <div class="text-right num">
           <strong>${fmtQty(t.quantity)}</strong>

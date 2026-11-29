@@ -1,6 +1,6 @@
 import { apiFetch } from "./api.js";
 import { formatJalaliDateTime } from "./jalali_datepicker.js";
-import { getSpecSchema, itemSubcategoryBadge, renderSpecDetailCards } from "./spec_ui.js";
+import { formatSpecTextHtml, getSpecSchema, itemSubcategoryBadge, renderSpecDetailCards } from "./spec_ui.js";
 
 export function escapeHtml(str) {
   if (str === null || str === undefined) return "";
@@ -317,9 +317,9 @@ export async function openItemDetailModal(itemId) {
     const item = data.item;
     const headerTitle = modal.querySelector(".modal-header .card-title");
     if (headerTitle) {
-      headerTitle.textContent = item.display_name && item.display_name !== item.item_code
-        ? `${item.item_code} — ${item.display_name}`
-        : item.item_code;
+      headerTitle.innerHTML = item.display_name && item.display_name !== item.item_code
+        ? `<span class="mono">${escapeHtml(item.item_code)}</span> — ${formatSpecTextHtml(item.display_name)}`
+        : `<span class="mono">${escapeHtml(item.item_code)}</span>`;
     }
 
     const txRows = (item.transactions || [])

@@ -1,5 +1,5 @@
 import { apiFetch } from "../api.js";
-import { getSpecSchema, itemTypeBadge } from "../spec_ui.js";
+import { formatSpecTextHtml, getSpecSchema, itemTypeBadge } from "../spec_ui.js";
 import { escapeHtml, fmtPriceHtml, fmtQty, toast, translateServerError } from "../ui.js";
 
 const STATUS_FA = {
@@ -271,7 +271,7 @@ function renderPreviewRows() {
         <td>${statusBadge(r.status)}</td>
         <td class="mono"><strong>${escapeHtml(r.item_code || "—")}</strong></td>
         <td>${escapeHtml(catText)}</td>
-        <td>${escapeHtml(r.spec_summary || "—")}</td>
+        <td>${formatSpecTextHtml(r.spec_summary)}</td>
         <td>${escapeHtml(r.location || "—")}</td>
         <td class="text-right num">${r.quantity !== null && r.quantity !== undefined ? fmtQty(r.quantity) : "—"}</td>
         <td class="text-right num">${fmtPriceHtml(r.price, "—")}</td>
@@ -300,7 +300,7 @@ function renderImportResults(res) {
     <tr>
       <td class="num">${r.row_number}</td>
       <td class="mono"><strong>${escapeHtml(r.item_code || "—")}</strong></td>
-      <td>${itemTypeBadge(res.item_type, res.item_type_label_fa)} ${escapeHtml(r.spec_summary || "—")}</td>
+      <td>${itemTypeBadge(res.item_type, res.item_type_label_fa)} ${formatSpecTextHtml(r.spec_summary)}</td>
       <td>${statusBadge(r.status)}</td>
       <td class="text-right num">${r.quantity !== undefined && r.quantity !== null ? fmtQty(r.quantity) : "—"}</td>
       <td class="text-right num">${fmtPriceHtml(r.price, "—")}</td>

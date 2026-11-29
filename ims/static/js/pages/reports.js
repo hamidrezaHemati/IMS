@@ -1,6 +1,7 @@
 import { apiFetch, buildQuery, downloadExcel } from "../api.js";
 import {
   collectDynamicFilterParams,
+  formatSpecTextHtml,
   getSpecSchema,
   inferFilterModeFromSelects,
   itemSubcategoryBadge,
@@ -77,7 +78,7 @@ function renderPreviewRow(it) {
       <td class="mono"><strong>${escapeHtml(it.item_code)}</strong></td>
       <td>${escapeHtml(it.category_name || "—")}</td>
       <td>${itemSubcategoryBadge(it.subcategory_name, it.item_type)}</td>
-      <td>${escapeHtml(it.spec_summary || it.display_name || "—")}</td>
+      <td>${formatSpecTextHtml(it.spec_summary || it.display_name)}</td>
       <td>${escapeHtml(it.location)}</td>
       <td class="text-right">${stockBadge(it.quantity)}</td>
       <td class="text-right num">${fmtPriceHtml(it.weighted_avg_cost, "نامشخص")}</td>
@@ -96,7 +97,7 @@ function renderPreviewMobileCard(it) {
           </div>
           ${
             it.display_name && it.display_name !== it.item_code
-              ? `<div style="font-weight:600;margin-top:2px;">${escapeHtml(it.display_name)}</div>`
+              ? `<div style="font-weight:600;margin-top:2px;">${formatSpecTextHtml(it.display_name)}</div>`
               : ""
           }
           <div class="text-muted" style="font-size:0.78rem;">دسته‌بندی: ${escapeHtml(it.category_name || "—")}</div>
@@ -105,7 +106,7 @@ function renderPreviewMobileCard(it) {
       </div>
       <div class="mobile-item-meta">
         <div><span class="text-muted">محل:</span> ${escapeHtml(it.location)}</div>
-        <div><span class="text-muted">مشخصات:</span> ${escapeHtml(it.spec_summary || "—")}</div>
+        <div><span class="text-muted">مشخصات:</span> ${formatSpecTextHtml(it.spec_summary)}</div>
         <div><span class="text-muted">قیمت میانگین:</span> <span class="num">${fmtPriceInline(it.weighted_avg_cost, "نامشخص")}</span></div>
         <div><span class="text-muted">آخرین خرید:</span> <span class="num">${fmtPriceInline(it.last_purchase_cost, "نامشخص")}</span></div>
       </div>

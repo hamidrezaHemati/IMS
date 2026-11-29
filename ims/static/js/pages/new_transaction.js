@@ -2,6 +2,7 @@ import { apiFetch, buildQuery } from "../api.js";
 import { openCategoryModal, openItemModal } from "../modals.js";
 import {
   collectDynamicFilterParams,
+  formatSpecTextHtml,
   getSpecSchema,
   inferFilterModeFromSelects,
   itemSubcategoryBadge,
@@ -122,7 +123,7 @@ function renderCart() {
             </div>
             ${
               item.display_name && item.display_name !== item.item_code
-                ? `<div class="text-secondary" style="font-size:0.84rem;margin-top:2px;">${escapeHtml(item.display_name)}</div>`
+                ? `<div class="text-secondary" style="font-size:0.84rem;margin-top:2px;">${formatSpecTextHtml(item.display_name)}</div>`
                 : ""
             }
             <div class="text-muted" style="font-size:0.78rem;margin-top:2px;">
@@ -275,7 +276,7 @@ function openReviewModal() {
         <td class="mono"><strong>${escapeHtml(item.item_code)}</strong></td>
         <td>${escapeHtml(item.category_name || "—")}</td>
         <td>${itemSubcategoryBadge(item.subcategory_name, item.item_type)}</td>
-        <td>${escapeHtml(item.spec_summary || item.display_name || "—")}</td>
+        <td>${formatSpecTextHtml(item.spec_summary || item.display_name)}</td>
         <td class="text-right num"><strong>${fmtQty(quantity)}</strong></td>
         <td class="text-right num">${unitCostCell}</td>
         <td>${warn}</td>
@@ -360,7 +361,7 @@ function showResultsModal(res) {
     .map((r) => {
       const catCell = escapeHtml(r.category_name || "—");
       const typeCell = itemSubcategoryBadge(r.subcategory_name, r.item_type);
-      const specsCell = escapeHtml(r.spec_summary || r.display_name || "—");
+      const specsCell = formatSpecTextHtml(r.spec_summary || r.display_name);
       if (r.status === "succeeded") {
         const tx = r.transaction;
         return `
@@ -499,12 +500,12 @@ function renderCatalogRow(it) {
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           ${itemSubcategoryBadge(it.subcategory_name, it.item_type)}
           <strong class="mono">${escapeHtml(it.item_code)}</strong>
-          ${hasDistinctName ? `<strong>${escapeHtml(it.display_name)}</strong>` : ""}
+          ${hasDistinctName ? `<strong>${formatSpecTextHtml(it.display_name)}</strong>` : ""}
           ${stockBadge(it.quantity)}
         </div>
         <div class="text-secondary" style="font-size:0.81rem;margin-top:3px;">
           دسته‌بندی: <strong>${escapeHtml(it.category_name || "—")}</strong> • نوع: <strong>${escapeHtml(it.subcategory_name || "—")}</strong> • محل: <strong>${escapeHtml(it.location)}</strong>
-          ${specText && specText !== it.display_name ? ` • ${escapeHtml(specText)}` : ""}
+          ${specText && specText !== it.display_name ? ` • ${formatSpecTextHtml(specText)}` : ""}
         </div>
         <div class="text-muted" style="font-size:0.79rem;margin-top:2px;">
           قیمت میانگین: <span class="num">${fmtPriceInline(it.weighted_avg_cost, "نامشخص")}</span>

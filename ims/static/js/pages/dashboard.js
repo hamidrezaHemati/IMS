@@ -1,5 +1,5 @@
 import { apiFetch } from "../api.js";
-import { getSpecSchema, itemSubcategoryBadge } from "../spec_ui.js";
+import { formatSpecTextHtml, getSpecSchema, itemSubcategoryBadge } from "../spec_ui.js";
 import {
   escapeHtml,
   fmtDate,
@@ -74,7 +74,7 @@ function renderRecentMovements(list) {
               <strong class="mono">${escapeHtml(tx.item_code)}</strong>
               ${
                 tx.display_name && tx.display_name !== tx.item_code
-                  ? `<span class="text-secondary">${escapeHtml(tx.display_name)}</span>`
+                  ? `<span class="text-secondary">${formatSpecTextHtml(tx.display_name)}</span>`
                   : ""
               }
             </div>
@@ -111,7 +111,7 @@ function renderRecentItems(items) {
               <strong class="mono">${escapeHtml(it.item_code)}</strong>
               ${
                 it.display_name && it.display_name !== it.item_code
-                  ? `<span class="text-secondary">— ${escapeHtml(it.display_name)}</span>`
+                  ? `<span class="text-secondary">— ${formatSpecTextHtml(it.display_name)}</span>`
                   : ""
               }
             </div>

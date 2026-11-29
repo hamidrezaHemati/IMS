@@ -34,6 +34,57 @@ export function itemSubcategoryBadge(subcategoryName, itemType = null) {
   return `<span class="badge ${cls}">${escapeHtml(subcategoryName)}</span>`;
 }
 
+const PERSIAN_CHAR_RE = /[\u0600-\u06FF]/;
+const PERSIAN_PREFIX_RE = /^([\u0600-\u06FF][\u0600-\u06FF\s\u200c]*:\s*)(.+)$/;
+const INLINE_LTR_RUN_RE =
+  /\([^()\u0600-\u06FF]*[A-Za-z0-9ΩΩµμ][^()\u0600-\u06FF]*\)|[0-9]+(?:[.,/-][0-9]+)*(?:\s*[A-Za-zΩΩµμ%°±]+(?:\/[A-Za-z0-9]+)*)*(?:\s*\([^()\u0600-\u06FF]+\))?|[A-Za-z][A-Za-z0-9._/+-]*(?:\s+[A-Za-z0-9._/+-]+)*(?:\s*\([^()\u0600-\u06FF]+\))?/g;
+
+function wrapLtrIsolate(text) {
+  const cls = text.length <= 28 ? "bidi-ltr bidi-nowrap" : "bidi-ltr";
+  return `<bdi dir="ltr" class="${cls}">${escapeHtml(text)}</bdi>`;
+}
+
+function formatBidiSegmentHtml(segment) {
+  const seg = String(segment || "").trim();
+  if (!seg) return "";
+
+  const prefixMatch = seg.match(PERSIAN_PREFIX_RE);
+  if (prefixMatch) {
+    return `${escapeHtml(prefixMatch[1])}${formatBidiSegmentHtml(prefixMatch[2])}`;
+  }
+
+  if (!PERSIAN_CHAR_RE.test(seg)) {
+    return wrapLtrIsolate(seg);
+  }
+
+  let out = "";
+  let lastIndex = 0;
+  INLINE_LTR_RUN_RE.lastIndex = 0;
+  let m;
+  while ((m = INLINE_LTR_RUN_RE.exec(seg)) !== null) {
+    const token = m[0];
+    if (m.index > lastIndex) {
+      out += escapeHtml(seg.slice(lastIndex, m.index));
+    }
+    out += wrapLtrIsolate(token);
+    lastIndex = m.index + token.length;
+  }
+  if (lastIndex < seg.length) {
+    out += escapeHtml(seg.slice(lastIndex));
+  }
+  return out;
+}
+
+export function formatSpecTextHtml(rawText) {
+  if (rawText === null || rawText === undefined) return "—";
+  const text = String(rawText).trim();
+  if (!text || text === "—") return "—";
+  return text
+    .split(" • ")
+    .map((part) => formatBidiSegmentHtml(part))
+    .join(" • ");
+}
+
 export function formatMm(val) {
   if (val === null || val === undefined || val === "") return "";
   const num = Number(val);
@@ -180,6 +231,7 @@ export function renderDynamicSpecForm(container, specType, existingSpecs = {}) {
           <input
             id="${id}"
             type="text"
+            dir="auto"
             class="input"
             ${f.max_len ? `maxlength="${f.max_len}"` : ""}
             ${f.required ? "required" : ""}
@@ -270,7 +322,7 @@ export function renderSpecDetailCards(item) {
   const specs = item.specs || {};
   if (!def) {
     return item.spec_summary && item.spec_summary !== "—"
-      ? `<div class="spec-item"><div class="spec-label">مشخصات</div><div class="spec-val">${escapeHtml(item.spec_summary)}</div></div>`
+      ? `<div class="spec-item"><div class="spec-label">مشخصات</div><div class="spec-val">${formatSpecTextHtml(item.spec_summary)}</div></div>`
       : "";
   }
 
@@ -289,7 +341,7 @@ export function renderSpecDetailCards(item) {
     cards.push(`
       <div class="spec-item">
         <div class="spec-label">${escapeHtml(f.label_fa)}</div>
-        <div class="spec-val ${f.kind === "mm" || f.kind === "computed_mm" ? "num ltr" : ""}">${escapeHtml(display)}</div>
+        <div class="spec-val ${f.kind === "mm" || f.kind === "computed_mm" ? "num ltr" : ""}">${formatSpecTextHtml(display)}</div>
       </div>`);
   }
   return cards.join("");

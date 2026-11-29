@@ -1,5 +1,5 @@
 import { apiFetch, downloadExcel } from "../api.js";
-import { itemSubcategoryBadge } from "../spec_ui.js";
+import { formatSpecTextHtml, itemSubcategoryBadge } from "../spec_ui.js";
 import { escapeHtml, fmtPriceHtml, fmtPriceInline, fmtQty, stockBadge, toast } from "../ui.js";
 
 let currentUploadId = null;
@@ -115,7 +115,7 @@ function renderAvailabilityTable() {
       <td class="mono"><strong>${escapeHtml(r.item_code)}</strong>${r.merged_rows > 1 ? ` <span class="badge badge-neutral">×${r.merged_rows}</span>` : ""}</td>
       <td>${escapeHtml(r.category_name || "—")}</td>
       <td>${itemSubcategoryBadge(r.subcategory_name, r.item_type)}</td>
-      <td>${escapeHtml(r.spec_summary || r.display_name || r.bom_item_name || "—")}</td>
+      <td>${formatSpecTextHtml(r.spec_summary || r.display_name || r.bom_item_name)}</td>
       <td>${escapeHtml(r.location || "—")}</td>
       <td class="text-right num"><strong>${fmtQty(r.required_qty)}</strong></td>
       <td class="text-right num">${r.available_qty !== null ? stockBadge(r.available_qty) : "ندارد"}</td>
@@ -140,7 +140,7 @@ function renderInvalidRows(invalidRows) {
     <tr>
       <td class="num">${bad.row_number}</td>
       <td class="mono">${escapeHtml(bad.item_code || "—")}</td>
-      <td>${escapeHtml(bad.item_name || "—")}</td>
+      <td>${formatSpecTextHtml(bad.item_name)}</td>
       <td class="mono">${escapeHtml(bad.quantity || "—")}</td>
       <td class="text-danger">${escapeHtml(bad.error)}</td>
     </tr>`
@@ -165,7 +165,7 @@ function renderCostTable(analysis) {
       (r) => `
     <tr>
       <td class="mono"><strong>${escapeHtml(r.item_code)}</strong></td>
-      <td>${escapeHtml(r.item_name)}${r.is_unknown ? ` <span class="badge badge-danger">کد ناشناخته</span>` : ""}</td>
+      <td>${formatSpecTextHtml(r.item_name)}${r.is_unknown ? ` <span class="badge badge-danger">کد ناشناخته</span>` : ""}</td>
       <td class="text-right num"><strong>${fmtQty(r.required_qty)}</strong></td>
       <td class="text-right num">${r.wac_missing ? `<span class="text-warning">نامشخص</span>` : fmtPriceHtml(r.weighted_avg_cost)}</td>
       <td class="text-right num">${r.wac_missing ? `<span class="text-warning">نامشخص</span>` : fmtPriceHtml(r.wac_line_total)}</td>

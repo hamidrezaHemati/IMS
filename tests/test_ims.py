@@ -919,6 +919,9 @@ class IMSEndToEndTestCase(unittest.TestCase):
 
         self.assertIn("badge-stock-accent", (repo_root / "static" / "css" / "components.css").read_text(encoding="utf-8"))
         self.assertIn("badge-stock-accent", (repo_root / "static" / "js" / "ui.js").read_text(encoding="utf-8"))
+        self.assertIn("bidi-ltr", (repo_root / "static" / "css" / "base.css").read_text(encoding="utf-8"))
+        self.assertIn("formatSpecTextHtml", (repo_root / "static" / "js" / "spec_ui.js").read_text(encoding="utf-8"))
+        self.assertIn("formatSpecTextHtml", (repo_root / "static" / "js" / "pages" / "new_transaction.js").read_text(encoding="utf-8"))
 
     def test_08_employee_rbac_restrictions(self):
         with self.app.test_client() as emp:
