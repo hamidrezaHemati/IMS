@@ -6,6 +6,7 @@ import {
   fmtPriceHtml,
   fmtPriceInline,
   fmtQty,
+  fmtSignedTxQtyHtml,
   openItemDetailModal,
   toast,
   txTypeBadge,
@@ -43,7 +44,7 @@ function renderTxDesktopRow(t) {
       <td>${itemSubcategoryBadge(t.subcategory_name, t.item_type)}</td>
       <td>${formatSpecTextHtml(t.spec_summary || t.display_name)}</td>
       <td>${escapeHtml(t.user_name)}</td>
-      <td class="text-right num"><strong>${fmtQty(t.quantity)}</strong></td>
+      <td class="text-right num">${fmtSignedTxQtyHtml(t.quantity, t.transaction_type)}</td>
       <td class="text-right num ltr">${fmtQty(t.stock_before)} → <strong>${fmtQty(t.stock_after)}</strong></td>
       <td class="text-right num">${fmtPriceHtml(t.price, "—")}</td>
       <td class="text-right num">${fmtPriceHtml(t.unit_cost_snapshot, "نامشخص")}</td>
@@ -66,7 +67,7 @@ function renderTxMobileCard(t) {
           <div style="font-size:0.84rem;margin-top:2px;">${formatSpecTextHtml(t.spec_summary || t.display_name)}</div>
         </div>
         <div class="text-right num">
-          <strong>${fmtQty(t.quantity)}</strong>
+          <div>${fmtSignedTxQtyHtml(t.quantity, t.transaction_type)}</div>
           <div class="text-muted ltr" style="font-size:0.78rem;">${fmtQty(t.stock_before)} → ${fmtQty(t.stock_after)}</div>
         </div>
       </div>

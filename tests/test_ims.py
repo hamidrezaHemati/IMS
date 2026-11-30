@@ -870,15 +870,25 @@ class IMSEndToEndTestCase(unittest.TestCase):
         self.assertIn("Timestamp (Jalali)", tx_headers)
         self.assertNotIn("Timestamp (UTC)", tx_headers)
         self.assertRegex(str(wb_tx.active.cell(row=2, column=2).value), r"^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}$")
+        tx_qty_col = tx_headers.index("Quantity") + 1
+        tx_type_col = tx_headers.index("Type") + 1
+        self.assertEqual(wb_tx.active.cell(row=2, column=tx_type_col).value, "موجودی اولیه")
+        self.assertGreater(wb_tx.active.cell(row=2, column=tx_qty_col).value, 0)
+        self.assertEqual(wb_tx.active.cell(row=2, column=tx_qty_col).number_format, "+#,##0;-#,##0;0")
 
         exp_scrap = self.client.get("/api/export/transactions?transaction_type=SCRAP_OUT")
         self.assertEqual(exp_scrap.status_code, 200)
         wb_scrap = load_workbook(BytesIO(exp_scrap.data))
         ws_scrap = wb_scrap.active
         self.assertGreaterEqual(ws_scrap.max_row, 2)
-        type_col_idx = [c.value for c in ws_scrap[1]].index("Type") + 1
+        scrap_headers = [c.value for c in ws_scrap[1]]
+        type_col_idx = scrap_headers.index("Type") + 1
+        scrap_qty_col = scrap_headers.index("Quantity") + 1
         scrap_types = [ws_scrap.cell(row=r, column=type_col_idx).value for r in range(2, ws_scrap.max_row + 1)]
-        self.assertTrue(all(t == "SCRAP_OUT" for t in scrap_types))
+        scrap_qtys = [ws_scrap.cell(row=r, column=scrap_qty_col).value for r in range(2, ws_scrap.max_row + 1)]
+        self.assertTrue(all(t == "خروج ضایعات" for t in scrap_types))
+        self.assertTrue(all(q < 0 for q in scrap_qtys))
+        self.assertEqual(ws_scrap.cell(row=2, column=scrap_qty_col).number_format, "+#,##0;-#,##0;0")
 
         # All UI routes load cleanly with HTTP 200 for admin
         for route in ("/", "/inventory", "/transactions/new", "/bom", "/transactions", "/reports", "/excel", "/users", "/settings"):
@@ -938,6 +948,8 @@ class IMSEndToEndTestCase(unittest.TestCase):
         self.assertIn("bidi-ltr", (repo_root / "static" / "css" / "base.css").read_text(encoding="utf-8"))
         self.assertIn("formatSpecTextHtml", (repo_root / "static" / "js" / "spec_ui.js").read_text(encoding="utf-8"))
         self.assertIn("formatSpecTextHtml", (repo_root / "static" / "js" / "pages" / "new_transaction.js").read_text(encoding="utf-8"))
+        for js_rel in ("ui.js", "pages/dashboard.js", "pages/transactions.js", "pages/new_transaction.js"):
+            self.assertIn("fmtSignedTxQtyHtml", (repo_root / "static" / "js" / js_rel).read_text(encoding="utf-8"))
 
     def test_08_employee_rbac_restrictions(self):
         with self.app.test_client() as emp:
@@ -1652,10 +1664,27 @@ class IMSEndToEndTestCase(unittest.TestCase):
         imp_asm_detail = self.client.get(f"/api/items/{imp_asm_row['id']}").get_json()["item"]
         self.assertEqual(len(imp_asm_detail["components"]), 2)
 
-        # Verify transactions page HTML exposes ASSEMBLY_IN and ASSEMBLY_OUT filters
+        # Verify exported Excel uses Persian labels & signed quantities for ASSEMBLY_OUT and ASSEMBLY_IN
+        exp_asm_out = self.client.get("/api/export/transactions?transaction_type=ASSEMBLY_OUT")
+        self.assertEqual(exp_asm_out.status_code, 200)
+        wb_asm_out = load_workbook(BytesIO(exp_asm_out.data)).active
+        asm_out_headers = [c.value for c in wb_asm_out[1]]
+        self.assertEqual(wb_asm_out.cell(row=2, column=asm_out_headers.index("Type") + 1).value, "مصرف در اسمبلی")
+        self.assertLess(wb_asm_out.cell(row=2, column=asm_out_headers.index("Quantity") + 1).value, 0)
+
+        exp_asm_in = self.client.get("/api/export/transactions?transaction_type=ASSEMBLY_IN")
+        self.assertEqual(exp_asm_in.status_code, 200)
+        wb_asm_in = load_workbook(BytesIO(exp_asm_in.data)).active
+        asm_in_headers = [c.value for c in wb_asm_in[1]]
+        self.assertEqual(wb_asm_in.cell(row=2, column=asm_in_headers.index("Type") + 1).value, "تولید اسمبلی")
+        self.assertGreater(wb_asm_in.cell(row=2, column=asm_in_headers.index("Quantity") + 1).value, 0)
+
+        # Verify transactions page HTML exposes ASSEMBLY_IN and ASSEMBLY_OUT filters with Persian labels
         tx_html = self.client.get("/transactions").get_data(as_text=True)
         self.assertIn("ASSEMBLY_IN", tx_html)
         self.assertIn("ASSEMBLY_OUT", tx_html)
+        self.assertIn("تولید اسمبلی", tx_html)
+        self.assertIn("مصرف در اسمبلی", tx_html)
 
 
 if __name__ == "__main__":

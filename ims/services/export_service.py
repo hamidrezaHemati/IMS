@@ -8,7 +8,11 @@ from ims.db import get_db
 from ims.item_specs import SPEC_DEFINITIONS, SPEC_TYPES_ORDER
 from ims.jalali import format_jalali_datetime
 from ims.services.item_service import list_items
-from ims.services.transaction_service import list_transactions
+from ims.services.transaction_service import (
+    OUTGOING_TYPES,
+    get_transaction_type_label_fa,
+    list_transactions,
+)
 from ims.utils import clean_text
 
 
@@ -309,17 +313,19 @@ def export_transactions_xlsx(filters: dict) -> bytes:
 
     for tx in rows:
         created_str = tx.get("created_at_jalali") or format_jalali_datetime(tx.get("created_at"))
+        abs_qty = abs(int(tx["quantity"]))
+        signed_qty = -abs_qty if tx["transaction_type"] in OUTGOING_TYPES else abs_qty
         ws.append([
             tx["id"],
             created_str,
-            tx["transaction_type"],
+            get_transaction_type_label_fa(tx["transaction_type"]),
             tx["item_code"],
             tx.get("item_type_label_en") or "",
             tx["category_name"] or "",
             tx["subcategory_name"] or "",
             tx.get("spec_summary") or tx.get("display_name") or "",
             tx["user_name"],
-            int(tx["quantity"]),
+            signed_qty,
             int(tx["stock_before"]),
             int(tx["stock_after"]),
             float(tx["price"]) if tx["price"] is not None else None,
@@ -329,7 +335,8 @@ def export_transactions_xlsx(filters: dict) -> bytes:
         ])
 
     for r_idx in range(2, len(rows) + 2):
-        for c_idx in (10, 11, 12):
+        ws.cell(row=r_idx, column=10).number_format = "+#,##0;-#,##0;0"
+        for c_idx in (11, 12):
             ws.cell(row=r_idx, column=c_idx).number_format = "#,##0"
         for c_idx in range(13, 16):
             cell = ws.cell(row=r_idx, column=c_idx)

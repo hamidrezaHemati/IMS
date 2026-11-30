@@ -45,7 +45,7 @@ export function translateServerError(msg) {
     return "دسته‌بندی با این نام در همین سطح از قبل وجود دارد.";
   }
   if (/Unit price is required for PURCHASE_IN/i.test(text)) {
-    return "وارد کردن قیمت واحد برای تراکنش خرید (PURCHASE_IN) الزامی است.";
+    return "وارد کردن قیمت واحد برای تراکنش خرید (ورود) الزامی است.";
   }
   if (/Price must not be specified for OUT/i.test(text)) {
     return "برای تراکنش‌های خروج نباید قیمت وارد شود؛ هزینه از قیمت میانگین محاسبه می‌شود.";
@@ -199,6 +199,35 @@ export const TX_TYPE_LABELS = {
   ASSEMBLY_IN: "تولید اسمبلی",
   ASSEMBLY_OUT: "مصرف در اسمبلی",
 };
+
+export const OUTGOING_TX_TYPES = new Set([
+  "OUT",
+  "SCRAP_OUT",
+  "ADJUSTMENT_OUT",
+  "ASSEMBLY_OUT",
+]);
+
+export function isOutgoingTxType(txType) {
+  return OUTGOING_TX_TYPES.has(String(txType || "").trim().toUpperCase());
+}
+
+export function fmtSignedTxQty(val, txType) {
+  if (val === null || val === undefined) return "—";
+  const absVal = Math.abs(Number(val));
+  if (Number.isNaN(absVal)) return "—";
+  const sign = isOutgoingTxType(txType) ? "-" : "+";
+  return `${sign}${absVal.toLocaleString("en-US")}`;
+}
+
+export function fmtSignedTxQtyHtml(val, txType) {
+  if (val === null || val === undefined) return "—";
+  const absVal = Math.abs(Number(val));
+  if (Number.isNaN(absVal)) return "—";
+  const outgoing = isOutgoingTxType(txType);
+  const sign = outgoing ? "-" : "+";
+  const cls = outgoing ? "text-danger" : "text-success";
+  return `<bdi dir="ltr" class="bidi-ltr bidi-nowrap num ${cls}"><strong>${sign}${absVal.toLocaleString("en-US")}</strong></bdi>`;
+}
 
 export function txTypeLabel(txType) {
   return TX_TYPE_LABELS[txType] || txType;
@@ -359,7 +388,7 @@ export async function openItemDetailModal(itemId) {
       <tr>
         <td class="text-muted ltr">${escapeHtml(fmtDate(t.created_at_jalali || t.created_at))}</td>
         <td>${txTypeBadge(t.transaction_type)}</td>
-        <td class="text-right num"><strong>${fmtQty(t.quantity)}</strong></td>
+        <td class="text-right num">${fmtSignedTxQtyHtml(t.quantity, t.transaction_type)}</td>
         <td class="text-right num ltr">${fmtQty(t.stock_before)} → <strong>${fmtQty(t.stock_after)}</strong></td>
         <td class="text-right num">${fmtPriceHtml(t.price, "—")}</td>
         <td class="text-right num">${fmtPriceHtml(t.unit_cost_snapshot, "نامشخص")}</td>

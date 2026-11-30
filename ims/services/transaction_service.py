@@ -34,6 +34,23 @@ ALLOWED_TRANSACTION_TYPES = (
 INCOMING_TYPES = ("OPENING", "PURCHASE_IN", "ADJUSTMENT_IN", "ASSEMBLY_IN")
 OUTGOING_TYPES = ("OUT", "ADJUSTMENT_OUT", "SCRAP_OUT", "ASSEMBLY_OUT")
 
+TRANSACTION_TYPE_LABELS_FA = {
+    "OPENING": "موجودی اولیه",
+    "PURCHASE_IN": "خرید (ورود)",
+    "OUT": "خروج کالا",
+    "SCRAP_OUT": "خروج ضایعات",
+    "ADJUSTMENT_IN": "تعدیل افزایشی",
+    "ADJUSTMENT_OUT": "تعدیل کاهشی",
+    "ASSEMBLY_IN": "تولید اسمبلی",
+    "ASSEMBLY_OUT": "مصرف در اسمبلی",
+}
+
+
+def get_transaction_type_label_fa(tx_type: str | None) -> str:
+    """Return consistent Persian label for a transaction_type code."""
+    key = (tx_type or "").strip().upper()
+    return TRANSACTION_TYPE_LABELS_FA.get(key, tx_type or "")
+
 
 def _validate_tx_inputs(tx_type: str, quantity_raw, price_raw) -> tuple[str, int, Decimal | None]:
     clean_type = (tx_type or "").strip().upper()

@@ -14,6 +14,7 @@ import {
   fmtPriceHtml,
   fmtPriceInline,
   fmtQty,
+  fmtSignedTxQtyHtml,
   openModal,
   populateCategorySelects,
   rialToTomanDisplay,
@@ -371,7 +372,7 @@ function showResultsModal(res) {
           <td>${catCell}</td>
           <td>${typeCell}</td>
           <td>${specsCell}</td>
-          <td class="text-right num">${fmtQty(tx.quantity)}</td>
+          <td class="text-right num">${fmtSignedTxQtyHtml(tx.quantity, tx.transaction_type)}</td>
           <td class="text-right num ltr">${fmtQty(tx.stock_before)} → <strong>${fmtQty(tx.stock_after)}</strong></td>
           <td class="text-right num">${fmtPriceHtml(tx.unit_cost_snapshot, "نامشخص")}</td>
           <td class="text-secondary">سند شماره ${tx.id} ثبت گردید</td>

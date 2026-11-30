@@ -5,6 +5,7 @@ import {
   fmtDate,
   fmtPriceHtml,
   fmtQty,
+  fmtSignedTxQtyHtml,
   openItemDetailModal,
   stockBadge,
   toast,
@@ -83,7 +84,7 @@ function renderRecentMovements(list) {
             </div>
           </div>
           <div class="text-right num" style="flex-shrink:0;">
-            <div><strong>${fmtQty(tx.quantity)}</strong></div>
+            <div>${fmtSignedTxQtyHtml(tx.quantity, tx.transaction_type)}</div>
             <div class="text-muted ltr" style="font-size:0.78rem;">${fmtQty(tx.stock_before)} → ${fmtQty(tx.stock_after)}</div>
           </div>
         </div>`

@@ -382,7 +382,7 @@ export async function openBuildAssemblyModal({ item, onBuilt = null }) {
     bodyHtml: `
       <div class="alert alert-info" style="margin-bottom:12px;">
         برای هر واحد اسمبلی، یک شماره سریال یکتا وارد کنید. سیستم به‌صورت اتمیک زیرقطعات را با تراکنش
-        <strong>ASSEMBLY_OUT</strong> از انبار کسر کرده و قیمت تمام‌شده هر واحد را از جمع <strong>قیمت میانگین</strong> زیرقطعات محاسبه می‌کند.
+        <strong>مصرف در اسمبلی</strong> از انبار کسر کرده و قیمت تمام‌شده هر واحد را از جمع <strong>قیمت میانگین</strong> زیرقطعات محاسبه می‌کند.
       </div>
       <form id="build-asm-form" style="display:flex;flex-direction:column;gap:14px;">
         <div class="field">
