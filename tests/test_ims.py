@@ -1686,6 +1686,91 @@ class IMSEndToEndTestCase(unittest.TestCase):
         self.assertIn("تولید اسمبلی", tx_html)
         self.assertIn("مصرف در اسمبلی", tx_html)
 
+    def test_13_assembly_bom_excel_upload_for_item_modal(self):
+        self.login_admin()
+
+        # 1) Template endpoint returns valid .xlsx with item_code and quantity headers
+        tpl = self.client.get("/api/items/assembly-bom-template")
+        self.assertEqual(tpl.status_code, 200)
+        wb_tpl = load_workbook(BytesIO(tpl.data))
+        self.assertIn("Assembly BOM", wb_tpl.sheetnames)
+        self.assertEqual([c.value for c in wb_tpl["Assembly BOM"][1]], ["item_code", "quantity"])
+
+        # 2) Reject non-.xlsx extension & missing columns
+        bad_ext = self.client.post(
+            "/api/items/parse-assembly-bom",
+            data={"file": (BytesIO(b"item_code,quantity\n1002,1\n"), "bom.csv")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(bad_ext.status_code, 400)
+
+        missing_col_xlsx = _make_xlsx_bytes(["part_code", "desc"], [["1002", "no qty col"]])
+        bad_cols = self.client.post(
+            "/api/items/parse-assembly-bom",
+            data={"file": (missing_col_xlsx, "missing_qty.xlsx")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(bad_cols.status_code, 400)
+
+        # 3) Parse Persian/mixed BOM xlsx with duplicate item codes, unknown code, invalid qty, and self-reference
+        asm_existing = self.client.get("/api/items?item_code=ASM-UNIT-01").get_json()["items"][0]
+        bom_xlsx = _make_xlsx_bytes(
+            ["کد قطعه", "تعداد"],
+            [
+                ["CST-CHASSIS-01", 2],
+                ["CST-CHASSIS-01", "۱"],   # Persian numeral merged => total 3
+                ["IMP-SCR-1", 4],
+                ["NO-SUCH-CODE", 5],
+                ["ASM-UNIT-01", 1],        # excluded via exclude_item_id
+                ["1002", -2],              # invalid negative qty
+            ],
+        )
+        parsed_resp = self.client.post(
+            "/api/items/parse-assembly-bom",
+            data={
+                "file": (bom_xlsx, "asm_bom_fa.xlsx"),
+                "exclude_item_id": str(asm_existing["id"]),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(parsed_resp.status_code, 200, parsed_resp.get_data(as_text=True))
+        pj = parsed_resp.get_json()
+        self.assertEqual(pj["summary"]["matched_count"], 2)
+        self.assertEqual(pj["summary"]["unknown_count"], 1)
+        self.assertEqual(pj["summary"]["self_reference_count"], 1)
+        self.assertEqual(pj["summary"]["invalid_count"], 1)
+        self.assertEqual(pj["summary"]["merged_duplicate_rows"], 1)
+
+        by_code = {c["item_code"]: c for c in pj["components"]}
+        self.assertEqual(by_code["CST-CHASSIS-01"]["quantity"], 3)
+        self.assertEqual(by_code["IMP-SCR-1"]["quantity"], 4)
+        self.assertEqual([u["item_code"] for u in pj["unknown_codes"]], ["NO-SUCH-CODE"])
+        self.assertEqual([s["item_code"] for s in pj["self_reference_rows"]], ["ASM-UNIT-01"])
+
+        # 4) Create a new assembled_item directly using parsed BOM components
+        asm_leaf = self._get_category_by_path("قطعات اسمبلی > ماژول مکانیکی")["id"]
+        created_asm = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "ASM-XLSX-BOM-01",
+                "category_id": asm_leaf,
+                "location": "A-12",
+                "specs": {"name": "اسمبلی واردشده از اکسل BOM"},
+                "components": [
+                    {"component_item_id": c["component_item_id"], "quantity": c["quantity"]}
+                    for c in pj["components"]
+                ],
+            },
+        )
+        self.assertEqual(created_asm.status_code, 201, created_asm.get_data(as_text=True))
+        created_detail = created_asm.get_json()["item"]
+        self.assertEqual(len(created_detail["components"]), 2)
+
+        # 5) Verify frontend exposes BOM upload endpoints in spec_ui.js
+        spec_js = self.client.get("/static/js/spec_ui.js").get_data(as_text=True)
+        self.assertIn("/api/items/parse-assembly-bom", spec_js)
+        self.assertIn("/api/items/assembly-bom-template", spec_js)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,11 +1,11 @@
 """Items and inventory query/CRUD API endpoints."""
 
-from flask import Blueprint, current_app, jsonify, request, send_file
+from flask import Blueprint, current_app, jsonify, make_response, request, send_file
 from ims.auth import get_current_user, login_required
 from ims.db import AppError
 from ims.item_specs import get_public_schema
 from ims.services import assembly_service, item_service
-from ims.utils import parse_bool_param
+from ims.utils import parse_bool_param, parse_optional_int
 
 bp = Blueprint("api_items", __name__, url_prefix="/api/items")
 
@@ -14,6 +14,31 @@ bp = Blueprint("api_items", __name__, url_prefix="/api/items")
 @login_required
 def spec_schema():
     return jsonify(get_public_schema())
+
+
+@bp.get("/assembly-bom-template")
+@login_required
+def assembly_bom_template():
+    xlsx_bytes = assembly_service.generate_assembly_bom_template_xlsx()
+    resp = make_response(xlsx_bytes)
+    resp.headers["Content-Type"] = (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    resp.headers["Content-Disposition"] = 'attachment; filename="assembly_bom_template.xlsx"'
+    return resp
+
+
+@bp.post("/parse-assembly-bom")
+@login_required
+def parse_assembly_bom():
+    uploaded = request.files.get("file")
+    exclude_item_id = parse_optional_int(request.form.get("exclude_item_id"), "exclude_item_id")
+    result = assembly_service.parse_assembly_bom_xlsx(
+        uploaded,
+        current_app.config["UPLOAD_DIR"],
+        exclude_item_id=exclude_item_id,
+    )
+    return jsonify(result)
 
 
 @bp.get("")

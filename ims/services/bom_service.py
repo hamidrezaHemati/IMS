@@ -13,24 +13,27 @@ from ims.services.item_service import (
     ITEM_SPECS_SELECT_SQL,
     hydrate_spec_fields,
 )
-from ims.utils import clean_text, parse_positive_int, resolve_uploaded_xlsx
+from ims.utils import clean_text, normalize_persian_text, parse_positive_int, resolve_uploaded_xlsx
 
 
 BOM_FIELD_ALIASES = {
-    "item_code": ("item_code", "item code", "code", "part_number", "part number", "sku"),
-    "quantity": ("quantity", "qty", "required_qty", "required qty", "req_qty", "count", "amount"),
-    "item_name": ("item_name", "item name", "name", "model", "part", "component", "description"),
+    "item_code": ("item_code", "item code", "code", "part_number", "part number", "sku", "کد قطعه", "کد", "کد کالا", "پارت نامبر"),
+    "quantity": ("quantity", "qty", "required_qty", "required qty", "req_qty", "count", "amount", "تعداد", "مقدار", "تعداد مورد نیاز"),
+    "item_name": ("item_name", "item name", "name", "model", "part", "component", "description", "نام", "نام قطعه", "شرح"),
 }
 
 
 def _suggest_bom_mapping(headers: list[str]) -> dict[str, str | None]:
-    normalized = {h.strip().lower(): h for h in headers}
+    normalized = {
+        (normalize_persian_text(h) or h).strip().lower(): h for h in headers
+    }
     mapping: dict[str, str | None] = {}
     for target, aliases in BOM_FIELD_ALIASES.items():
         matched = None
         for alias in aliases:
-            if alias in normalized:
-                matched = normalized[alias]
+            norm_alias = (normalize_persian_text(alias) or alias).strip().lower()
+            if norm_alias in normalized:
+                matched = normalized[norm_alias]
                 break
         mapping[target] = matched
     return mapping

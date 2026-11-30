@@ -1,10 +1,21 @@
-"""Atomic serialized assembly build service (ASSEMBLY_OUT + ASSEMBLY_IN)."""
+"""Atomic serialized assembly build service (ASSEMBLY_OUT + ASSEMBLY_IN) and BOM Excel helpers."""
 
 from decimal import Decimal
+from io import BytesIO
+from pathlib import Path
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
 import psycopg2
 from ims.db import AppError, get_db, translate_pg_error
-from ims.services.item_service import get_item_detail
-from ims.utils import clean_text
+from ims.services.bom_service import _read_bom_sheet, _suggest_bom_mapping
+from ims.services.item_service import (
+    CAT_INFO_CTE,
+    ITEM_SPECS_JOIN_SQL,
+    ITEM_SPECS_SELECT_SQL,
+    get_item_detail,
+    hydrate_spec_fields,
+)
+from ims.utils import clean_text, parse_positive_int, save_uploaded_xlsx
 
 
 def _normalize_serial_numbers(serial_numbers_raw) -> list[str]:
@@ -199,4 +210,197 @@ def assemble_item_units(
         "item": get_item_detail(item_id, tx_limit=30),
         "built_units": built_units,
         "component_transactions": component_transactions,
+    }
+
+
+def generate_assembly_bom_template_xlsx() -> bytes:
+    """Generate a simple .xlsx BOM template (item_code, quantity) for assembled items."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Assembly BOM"
+    ws.append(["item_code", "quantity"])
+
+    header_fill = PatternFill("solid", fgColor="1E293B")
+    header_font = Font(color="FFFFFF", bold=True)
+    for col_idx in (1, 2):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="left", vertical="center")
+
+    ws.append(["CST-BRK-01", 2])
+    ws.append(["SCR-4X12-HEX", 4])
+    ws.freeze_panes = "A2"
+    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["B"].width = 16
+
+    ws_guide = wb.create_sheet("Field Guide")
+    ws_guide.append(["Column", "Required", "Description"])
+    for col_idx in (1, 2, 3):
+        cell = ws_guide.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+    ws_guide.append(["item_code", "Yes", "Existing IMS item_code (or کد قطعه)"])
+    ws_guide.append(["quantity", "Yes", "Positive integer required per 1 assembled unit (or تعداد)"])
+    ws_guide.column_dimensions["A"].width = 16
+    ws_guide.column_dimensions["B"].width = 12
+    ws_guide.column_dimensions["C"].width = 54
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf.getvalue()
+
+
+def parse_assembly_bom_xlsx(
+    file_storage,
+    upload_dir: str | Path,
+    exclude_item_id: int | None = None,
+) -> dict:
+    """Parse an uploaded .xlsx BOM (item_code + quantity) and match items against IMS."""
+    _, path = save_uploaded_xlsx(file_storage, upload_dir, prefix="asm_bom")
+    try:
+        _, selected_sheet, headers, data_rows = _read_bom_sheet(path, sheet_name=None)
+    finally:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    mapping = _suggest_bom_mapping(headers)
+    if not mapping.get("item_code") or not mapping.get("quantity"):
+        raise AppError(
+            "Excel file must contain Item Code and Quantity columns (e.g. item_code & quantity, یا کد قطعه و تعداد)."
+        )
+
+    invalid_rows: list[dict] = []
+    aggregated: dict[str, dict] = {}
+    order_codes: list[str] = []
+    merged_duplicate_rows = 0
+
+    for entry in data_rows:
+        row_num = entry["row_number"]
+        raw = entry["raw"]
+        code_raw = raw.get(mapping["item_code"])
+        qty_raw = raw.get(mapping["quantity"])
+
+        row_errors: list[str] = []
+        try:
+            item_code = clean_text(code_raw, max_len=80)
+            if not item_code:
+                row_errors.append("Missing Item Code.")
+        except AppError as exc:
+            item_code = None
+            row_errors.append(exc.message)
+
+        qty = None
+        try:
+            qty = parse_positive_int(qty_raw, "quantity")
+        except AppError as exc:
+            row_errors.append(exc.message)
+
+        if row_errors:
+            invalid_rows.append({
+                "row_number": row_num,
+                "item_code": clean_text(code_raw),
+                "quantity": clean_text(qty_raw),
+                "error": " ".join(row_errors),
+            })
+            continue
+
+        if item_code not in aggregated:
+            aggregated[item_code] = {
+                "item_code": item_code,
+                "quantity": 0,
+                "row_numbers": [],
+            }
+            order_codes.append(item_code)
+        else:
+            merged_duplicate_rows += 1
+
+        aggregated[item_code]["quantity"] += qty
+        aggregated[item_code]["row_numbers"].append(row_num)
+
+    db_items: dict[str, dict] = {}
+    if order_codes:
+        db = get_db()
+        with db.cursor() as cur:
+            cur.execute(
+                f"""
+                {CAT_INFO_CTE}
+                SELECT
+                    i.id,
+                    i.item_code,
+                    i.category_id,
+                    ci.category_name,
+                    ci.subcategory_name,
+                    ci.category_path,
+                    ci.category_spec_type,
+                    i.location,
+                    inv.quantity AS available_quantity,
+                    inv.weighted_avg_cost,
+                    {ITEM_SPECS_SELECT_SQL}
+                  FROM item i
+                  JOIN inventory inv ON inv.item_id = i.id
+                  JOIN cat_info ci ON ci.id = i.category_id
+                  {ITEM_SPECS_JOIN_SQL}
+                 WHERE i.item_code = ANY(%s);
+                """,
+                (order_codes,),
+            )
+            db_items = {
+                r["item_code"]: hydrate_spec_fields(dict(r))
+                for r in cur.fetchall()
+            }
+
+    components: list[dict] = []
+    unknown_codes: list[dict] = []
+    self_reference_rows: list[dict] = []
+
+    for code in order_codes:
+        line = aggregated[code]
+        db_row = db_items.get(code)
+        if db_row is None:
+            unknown_codes.append({
+                "item_code": code,
+                "quantity": line["quantity"],
+                "row_numbers": line["row_numbers"],
+            })
+            continue
+
+        if exclude_item_id is not None and int(db_row["id"]) == int(exclude_item_id):
+            self_reference_rows.append({
+                "item_code": code,
+                "quantity": line["quantity"],
+                "row_numbers": line["row_numbers"],
+            })
+            continue
+
+        components.append({
+            "component_item_id": db_row["id"],
+            "item_code": db_row["item_code"],
+            "display_name": db_row.get("display_name") or db_row.get("spec_summary") or db_row["item_code"],
+            "spec_summary": db_row.get("spec_summary"),
+            "category_name": db_row.get("category_name"),
+            "subcategory_name": db_row.get("subcategory_name"),
+            "item_type": db_row.get("item_type"),
+            "available_quantity": db_row.get("available_quantity", 0),
+            "weighted_avg_cost": db_row.get("weighted_avg_cost"),
+            "quantity": line["quantity"],
+        })
+
+    return {
+        "sheet_name": selected_sheet,
+        "components": components,
+        "unknown_codes": unknown_codes,
+        "self_reference_rows": self_reference_rows,
+        "invalid_rows": invalid_rows,
+        "summary": {
+            "total_rows": len(data_rows),
+            "matched_count": len(components),
+            "unknown_count": len(unknown_codes),
+            "self_reference_count": len(self_reference_rows),
+            "invalid_count": len(invalid_rows),
+            "merged_duplicate_rows": merged_duplicate_rows,
+        },
     }

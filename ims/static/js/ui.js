@@ -107,6 +107,9 @@ export function translateServerError(msg) {
   if (/At least one unique serial_number is required/i.test(text)) {
     return "وارد کردن حداقل یک شماره سریال یکتا الزامی است.";
   }
+  if (/Excel file must contain Item Code and Quantity columns/i.test(text) || /Column mapping must identify both Item Code and Quantity/i.test(text)) {
+    return "فایل اکسل باید شامل ستون‌های کد قطعه (item_code) و تعداد (quantity) باشد.";
+  }
   return text;
 }
 

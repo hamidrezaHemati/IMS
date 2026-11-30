@@ -165,14 +165,14 @@ function renderCustomPartFilesEditor(specs = {}, itemId = null) {
   const pdfLink = specs.has_pdf && itemId
     ? `<a href="/api/items/${itemId}/files/pdf" target="_blank" class="btn btn-sm">مشاهده فعلی: ${escapeHtml(specs.pdf_original_name || "PDF")}</a>`
     : specs.has_pdf
-    ? `<span class="badge badge-info">${escapeHtml(specs.pdf_original_name || "PDF موجود")}</span>`
-    : `<span class="text-muted" style="font-size:0.8rem;">فایل PDF ثبت نشده است</span>`;
+      ? `<span class="badge badge-info">${escapeHtml(specs.pdf_original_name || "PDF موجود")}</span>`
+      : `<span class="text-muted" style="font-size:0.8rem;">فایل PDF ثبت نشده است</span>`;
 
   const stepLink = specs.has_step && itemId
     ? `<a href="/api/items/${itemId}/files/step" class="btn btn-sm">دانلود فعلی: ${escapeHtml(specs.step_original_name || "STEP")}</a>`
     : specs.has_step
-    ? `<span class="badge badge-warning">${escapeHtml(specs.step_original_name || "STEP موجود")}</span>`
-    : `<span class="text-muted" style="font-size:0.8rem;">فایل STEP ثبت نشده است</span>`;
+      ? `<span class="badge badge-warning">${escapeHtml(specs.step_original_name || "STEP موجود")}</span>`
+      : `<span class="text-muted" style="font-size:0.8rem;">فایل STEP ثبت نشده است</span>`;
 
   return `
     <div class="field" style="grid-column:1 / -1;border:1px solid var(--border-color);border-radius:var(--radius-sm);padding:12px;background:var(--bg-subtle);gap:10px;">
@@ -183,11 +183,10 @@ function renderCustomPartFilesEditor(specs = {}, itemId = null) {
           <input id="m-spec-file-pdf" type="file" accept=".pdf,application/pdf" class="input" data-custom-file="pdf">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;">
             ${pdfLink}
-            ${
-              specs.has_pdf
-                ? `<label class="checkbox-row" style="min-height:28px;font-size:0.8rem;"><input type="checkbox" data-remove-file="pdf"><span>حذف فایل PDF فعلی</span></label>`
-                : ""
-            }
+            ${specs.has_pdf
+      ? `<label class="checkbox-row" style="min-height:28px;font-size:0.8rem;"><input type="checkbox" data-remove-file="pdf"><span>حذف فایل PDF فعلی</span></label>`
+      : ""
+    }
           </div>
         </div>
         <div class="field">
@@ -195,11 +194,10 @@ function renderCustomPartFilesEditor(specs = {}, itemId = null) {
           <input id="m-spec-file-step" type="file" accept=".step,.stp" class="input" data-custom-file="step">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;">
             ${stepLink}
-            ${
-              specs.has_step
-                ? `<label class="checkbox-row" style="min-height:28px;font-size:0.8rem;"><input type="checkbox" data-remove-file="step"><span>حذف فایل STEP فعلی</span></label>`
-                : ""
-            }
+            ${specs.has_step
+      ? `<label class="checkbox-row" style="min-height:28px;font-size:0.8rem;"><input type="checkbox" data-remove-file="step"><span>حذف فایل STEP فعلی</span></label>`
+      : ""
+    }
           </div>
         </div>
       </div>
@@ -232,6 +230,18 @@ function mountAssemblyComponentsEditor(container, initialComponents = [], exclud
       <strong style="font-size:0.9rem;">فهرست زیرقطعات تشکیل‌دهنده اسمبلی (BOM) *</strong>
       <span class="text-muted" style="font-size:0.78rem;">قیمت تمام‌شده اسمبلی از جمع قیمت میانگین زیرقطعات محاسبه می‌شود</span>
     </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;background:var(--brand-white);border:1px dashed var(--border-strong);border-radius:var(--radius-sm);">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <input id="m-asm-bom-file" type="file" accept=".xlsx" class="hidden">
+        <button type="button" id="m-asm-bom-upload-btn" class="btn btn-sm btn-accent">بارگذاری از اکسل BOM (.xlsx)</button>
+        <a href="/api/items/assembly-bom-template" class="btn btn-sm">فایل نمونه (.xlsx)</a>
+      </div>
+      <label class="checkbox-row" style="min-height:28px;font-size:0.8rem;">
+        <input id="m-asm-bom-replace" type="checkbox">
+        <span>جایگزینی لیست فعلی</span>
+      </label>
+    </div>
+    <div id="m-asm-bom-feedback" class="hidden" style="font-size:0.82rem;"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       <input id="m-asm-comp-search" type="search" class="input" style="flex:1;min-width:220px;" placeholder="جستجوی کد قطعه، نام یا مشخصات برای افزودن به اسمبلی...">
       <button type="button" id="m-asm-comp-search-btn" class="btn btn-sm">جستجو</button>
@@ -242,6 +252,10 @@ function mountAssemblyComponentsEditor(container, initialComponents = [], exclud
   `;
   container.appendChild(editorWrap);
 
+  const bomFileInput = editorWrap.querySelector("#m-asm-bom-file");
+  const bomUploadBtn = editorWrap.querySelector("#m-asm-bom-upload-btn");
+  const bomReplaceChk = editorWrap.querySelector("#m-asm-bom-replace");
+  const bomFeedback = editorWrap.querySelector("#m-asm-bom-feedback");
   const searchInput = editorWrap.querySelector("#m-asm-comp-search");
   const searchBtn = editorWrap.querySelector("#m-asm-comp-search-btn");
   const resultsBox = editorWrap.querySelector("#m-asm-search-results");
@@ -270,8 +284,8 @@ function mountAssemblyComponentsEditor(container, initialComponents = [], exclud
           </thead>
           <tbody>
             ${selected
-              .map(
-                (c, idx) => `
+        .map(
+          (c, idx) => `
               <tr>
                 <td class="mono"><strong>${escapeHtml(c.item_code)}</strong></td>
                 <td>${formatSpecTextHtml(c.display_name)}</td>
@@ -284,8 +298,8 @@ function mountAssemblyComponentsEditor(container, initialComponents = [], exclud
                   <button type="button" class="btn btn-sm" data-asm-remove-idx="${idx}">حذف</button>
                 </td>
               </tr>`
-              )
-              .join("")}
+        )
+        .join("")}
           </tbody>
         </table>
       </div>`;
@@ -414,6 +428,95 @@ function mountAssemblyComponentsEditor(container, initialComponents = [], exclud
   });
   searchBtn.addEventListener("click", runCompSearch);
 
+  bomUploadBtn.addEventListener("click", () => bomFileInput.click());
+  bomFileInput.addEventListener("change", async () => {
+    const file = bomFileInput.files?.[0];
+    if (!file) return;
+    bomUploadBtn.disabled = true;
+    const origText = bomUploadBtn.textContent;
+    bomUploadBtn.textContent = "در حال خواندن اکسل...";
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      if (excludeItemId) {
+        fd.append("exclude_item_id", String(excludeItemId));
+      }
+      const res = await apiFetch("/api/items/parse-assembly-bom", {
+        method: "POST",
+        body: fd,
+      });
+
+      const parsed = res.components || [];
+      if (bomReplaceChk.checked) {
+        selected.splice(0, selected.length);
+      }
+      parsed.forEach((comp) => {
+        const existing = selected.find(
+          (s) => s.component_item_id === Number(comp.component_item_id)
+        );
+        if (existing) {
+          existing.quantity += Number(comp.quantity || 1);
+          existing.available_quantity = comp.available_quantity ?? existing.available_quantity;
+          existing.weighted_avg_cost = comp.weighted_avg_cost ?? existing.weighted_avg_cost;
+        } else {
+          selected.push({
+            component_item_id: Number(comp.component_item_id),
+            item_code: comp.item_code,
+            display_name: comp.display_name || comp.spec_summary || comp.item_code,
+            available_quantity: comp.available_quantity ?? 0,
+            weighted_avg_cost: comp.weighted_avg_cost ?? null,
+            quantity: Number(comp.quantity || 1),
+          });
+        }
+      });
+
+      renderSelected();
+      renderPickButtons();
+
+      const summary = res.summary || {};
+      const warnings = [];
+      if (summary.merged_duplicate_rows > 0) {
+        warnings.push(`${fmtQty(summary.merged_duplicate_rows)} ردیف تکراری تجمیع شد.`);
+      }
+      if ((res.unknown_codes || []).length) {
+        const codesStr = res.unknown_codes
+          .map((u) => `${u.item_code} (${fmtQty(u.quantity)} عدد)`)
+          .join("، ");
+        warnings.push(`کدهای یافت‌نشده در سیستم: ${codesStr}`);
+      }
+      if ((res.self_reference_rows || []).length) {
+        warnings.push("خودِ این قطعه اسمبلی از لیست زیرقطعات کنار گذاشته شد.");
+      }
+      if ((res.invalid_rows || []).length) {
+        warnings.push(`${fmtQty(res.invalid_rows.length)} ردیف نامعتبر نادیده گرفته شد.`);
+      }
+
+      const hasWarnings = warnings.length > 0;
+      bomFeedback.className = `alert ${hasWarnings ? "alert-warning" : "alert-success"}`;
+      bomFeedback.innerHTML = `
+        <div><strong>${fmtQty(parsed.length)}</strong> زیرقطعه معتبر از فایل <strong>${escapeHtml(file.name)}</strong> ${
+        bomReplaceChk.checked ? "جایگزین لیست شد" : "به لیست اضافه شد"
+      }.</div>
+        ${
+          hasWarnings
+            ? `<div style="margin-top:4px;">${warnings.map((w) => escapeHtml(w)).join("<br>")}</div>`
+            : ""
+        }
+      `;
+      bomFeedback.classList.remove("hidden");
+      toast(`${fmtQty(parsed.length)} زیرقطعه از فایل اکسل بارگذاری شد.`, hasWarnings ? "warning" : "success");
+    } catch (err) {
+      bomFeedback.className = "alert alert-danger";
+      bomFeedback.textContent = err.message;
+      bomFeedback.classList.remove("hidden");
+      toast(err.message, "error");
+    } finally {
+      bomFileInput.value = "";
+      bomUploadBtn.disabled = false;
+      bomUploadBtn.textContent = origText;
+    }
+  });
+
   renderSelected();
 }
 
@@ -515,8 +618,7 @@ export function renderDynamicSpecForm(container, specType, existingSpecs = {}, o
           `<option value="">نامشخص</option>`,
           ...(f.options || []).map(
             (opt) =>
-              `<option value="${escapeHtml(opt.value)}" ${
-                rawVal === opt.value ? "selected" : ""
+              `<option value="${escapeHtml(opt.value)}" ${rawVal === opt.value ? "selected" : ""
               }>${escapeHtml(opt.label_fa)}</option>`
           ),
         ].join("");
