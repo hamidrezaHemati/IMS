@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token }}">
   <title>{% block title %}سامانه مدیریت انبار (IMS){% endblock %}</title>
   <link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='img/logo.jpg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
@@ -10,7 +11,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components.css') }}">
 </head>
-<body data-user-role="{{ current_user.role_name if current_user else '' }}" data-is-admin="{{ 'true' if current_user and current_user.is_admin else 'false' }}">
+<body data-user-role="{{ current_user.role_name if current_user else '' }}" data-is-admin="{{ 'true' if current_user and current_user.is_admin else 'false' }}" data-user-name="{{ current_user.user_name if current_user else '' }}">
   <div class="app-shell">
     <!-- نوار بالای موبایل -->
     <header class="mobile-topbar">

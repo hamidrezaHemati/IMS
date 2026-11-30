@@ -51,11 +51,12 @@
         </div>
         <div class="field">
           <label for="pw-new">رمز عبور جدید *</label>
-          <input id="pw-new" class="input ltr" type="password" required>
+          <input id="pw-new" class="input ltr" type="password" required minlength="8" autocomplete="new-password">
+          <span class="text-muted" style="font-size:0.78rem;">حداقل ۸ کاراکتر شامل حرف انگلیسی و عدد</span>
         </div>
         <div class="field">
           <label for="pw-confirm">تکرار رمز عبور جدید *</label>
-          <input id="pw-confirm" class="input ltr" type="password" required>
+          <input id="pw-confirm" class="input ltr" type="password" required minlength="8" autocomplete="new-password">
         </div>
         <div style="grid-column:1 / -1;display:flex;justify-content:flex-end;">
           <button type="submit" class="btn btn-primary">به‌روزرسانی رمز عبور</button>

@@ -31,7 +31,8 @@
       </div>
       <div class="field">
         <label for="u-password">رمز عبور *</label>
-        <input id="u-password" class="input ltr" type="password" required>
+        <input id="u-password" class="input ltr" type="password" required minlength="8" autocomplete="new-password">
+        <span class="text-muted" style="font-size:0.78rem;">حداقل ۸ کاراکتر شامل حرف انگلیسی و عدد</span>
       </div>
       <div class="field">
         <label for="u-role">نقش کاربری *</label>
@@ -56,12 +57,14 @@
           <th>نام و نام خانوادگی</th>
           <th>نام کاربری</th>
           <th>نقش کاربری</th>
+          <th>وضعیت</th>
           <th class="text-right">تعداد تراکنش‌های ثبت‌شده</th>
           <th>تاریخ ایجاد</th>
+          <th class="text-right">عملیات</th>
         </tr>
       </thead>
       <tbody id="users-tbody">
-        <tr><td colspan="6" class="empty-state">در حال بارگذاری کاربران...</td></tr>
+        <tr><td colspan="8" class="empty-state">در حال بارگذاری کاربران...</td></tr>
       </tbody>
     </table>
   </div>

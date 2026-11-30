@@ -1,25 +1,42 @@
 """Session-based authentication and role-based access helpers."""
 
 from functools import wraps
-import hmac
+import hashlib
+import re
 from flask import g, jsonify, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
 from ims.db import AppError, get_db
+from ims.security import sanitize_next_url
+
+HASH_METHOD = "scrypt" if hasattr(hashlib, "scrypt") else "pbkdf2:sha256:600000"
+_LETTER_RE = re.compile(r"[A-Za-z]")
+_DIGIT_RE = re.compile(r"[0-9]")
+
+
+def validate_password_strength(password: str | None) -> str:
+    """Enforce minimum password policy (8-128 chars, at least 1 letter and 1 digit)."""
+    if not isinstance(password, str) or len(password) < 8:
+        raise AppError("Password must be at least 8 characters long.")
+    if len(password) > 128:
+        raise AppError("Password must not exceed 128 characters.")
+    if not _LETTER_RE.search(password) or not _DIGIT_RE.search(password):
+        raise AppError("Password must contain at least one letter and one digit.")
+    return password
 
 
 def prepare_password(raw_password: str) -> str:
-    """Return password value for storage in app_user.password_hash.
-
-    Plaintext storage is intentionally kept for now per project owner direction
-    so existing seeded credentials remain compatible until hashing is enabled.
-    """
-    return raw_password
+    """Validate password complexity and return a salted cryptographic hash."""
+    validate_password_strength(raw_password)
+    return generate_password_hash(raw_password, method=HASH_METHOD)
 
 
 def verify_password(stored_value: str | None, provided_password: str | None) -> bool:
-    """Verify a password against app_user.password_hash in constant time."""
+    """Verify a password against its cryptographic hash in constant time."""
     if not stored_value or provided_password is None:
         return False
-    return hmac.compare_digest(stored_value, provided_password)
+    if not (stored_value.startswith("scrypt:") or stored_value.startswith("pbkdf2:")):
+        return False
+    return check_password_hash(stored_value, provided_password)
 
 
 def is_user_admin(user: dict | None) -> bool:
@@ -47,6 +64,8 @@ def authenticate_user(user_name: str, password: str) -> dict:
                 u.last_name,
                 u.user_name,
                 u.password_hash,
+                u.is_active,
+                u.token_version,
                 u.created_at,
                 (
                     LOWER(COALESCE(r.name, '')) = 'admin'
@@ -69,11 +88,16 @@ def authenticate_user(user_name: str, password: str) -> dict:
     if not row or not verify_password(row["password_hash"], password):
         raise AppError("Invalid username or password.", status_code=401, code="invalid_credentials")
 
+    if not row["is_active"]:
+        raise AppError("This account has been deactivated.", status_code=403, code="account_disabled")
+
     return {
         "id": row["id"],
         "role_id": row["role_id"],
         "role_name": row["role_name"],
         "is_admin": bool(row["is_admin"]),
+        "is_active": bool(row["is_active"]),
+        "token_version": int(row["token_version"]),
         "first_name": row["first_name"],
         "last_name": row["last_name"],
         "user_name": row["user_name"],
@@ -82,7 +106,7 @@ def authenticate_user(user_name: str, password: str) -> dict:
 
 
 def get_current_user() -> dict | None:
-    """Fetch the currently signed-in user and role from the database, cached per request."""
+    """Fetch the currently signed-in active user, validating token_version against session."""
     if hasattr(g, "current_user"):
         return g.current_user
 
@@ -102,6 +126,8 @@ def get_current_user() -> dict | None:
                 u.first_name,
                 u.last_name,
                 u.user_name,
+                u.is_active,
+                u.token_version,
                 u.created_at,
                 (
                     LOWER(COALESCE(r.name, '')) = 'admin'
@@ -121,13 +147,20 @@ def get_current_user() -> dict | None:
         )
         user = cur.fetchone()
 
-    if not user:
-        session.pop("user_id", None)
+    session_token_ver = session.get("token_version")
+    if (
+        not user
+        or not user["is_active"]
+        or session_token_ver is None
+        or int(session_token_ver) != int(user["token_version"])
+    ):
+        session.clear()
         g.current_user = None
         return None
 
     result = dict(user)
     result["is_admin"] = bool(result["is_admin"])
+    result["is_active"] = bool(result["is_active"])
     g.current_user = result
     return g.current_user
 
@@ -143,7 +176,8 @@ def login_required(view):
                     "error": "Authentication required.",
                     "code": "unauthorized",
                 }), 401
-            return redirect(url_for("pages.login", next=request.full_path.rstrip("?")))
+            safe_next = sanitize_next_url(request.full_path.rstrip("?"))
+            return redirect(url_for("pages.login", next=safe_next))
         return view(*args, **kwargs)
 
     return wrapped
@@ -160,7 +194,8 @@ def admin_required(view):
                     "error": "Authentication required.",
                     "code": "unauthorized",
                 }), 401
-            return redirect(url_for("pages.login", next=request.full_path.rstrip("?")))
+            safe_next = sanitize_next_url(request.full_path.rstrip("?"))
+            return redirect(url_for("pages.login", next=safe_next))
 
         if not is_user_admin(user):
             if request.path.startswith("/api/"):

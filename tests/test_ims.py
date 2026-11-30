@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from openpyxl import Workbook, load_workbook
+from flask.testing import FlaskClient
 import psycopg2
 from psycopg2 import sql
 
@@ -22,9 +23,32 @@ from ims.jalali import (
     jalali_to_gregorian,
     parse_filter_date_to_tehran_range,
 )
+from ims.security import sanitize_next_url
 
 
 TEST_DB_NAME = "IMS_test_db"
+
+
+class CSRFTestClient(FlaskClient):
+    """Test client wrapper that captures session csrf_token and sends X-CSRF-Token headers."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._csrf_token = None
+
+    def open(self, *args, **kwargs):
+        skip_csrf = kwargs.pop("skip_csrf", False)
+        method = (kwargs.get("method") or (args[1] if len(args) > 1 else "GET") or "GET").upper()
+        if not skip_csrf and self._csrf_token and method not in ("GET", "HEAD", "OPTIONS"):
+            headers = dict(kwargs.get("headers") or {})
+            headers.setdefault("X-CSRF-Token", self._csrf_token)
+            kwargs["headers"] = headers
+        resp = super().open(*args, **kwargs)
+        if resp.is_json:
+            data = resp.get_json(silent=True)
+            if isinstance(data, dict) and data.get("csrf_token"):
+                self._csrf_token = data["csrf_token"]
+        return resp
 
 
 def _make_xlsx_bytes(headers: list[str], rows: list[list]) -> BytesIO:
@@ -84,6 +108,7 @@ class IMSEndToEndTestCase(unittest.TestCase):
             "INSTANCE_DIR": cls.tmp_instance,
             "DB_CONFIG": test_db_cfg,
         })
+        cls.app.test_client_class = CSRFTestClient
         cls.client = cls.app.test_client()
 
     @classmethod
@@ -114,7 +139,7 @@ class IMSEndToEndTestCase(unittest.TestCase):
 
     def login_admin(self, client=None):
         c = client or self.client
-        resp = c.post("/api/auth/login", json={"user_name": "admin", "password": "admin"})
+        resp = c.post("/api/auth/login", json={"user_name": "admin", "password": "Admin@1234"})
         self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True))
         return resp.get_json()["user"]
 
@@ -702,7 +727,7 @@ class IMSEndToEndTestCase(unittest.TestCase):
 
         def attempt_withdraw(_idx):
             with self.app.test_client() as tc:
-                tc.post("/api/auth/login", json={"user_name": "admin", "password": "admin"})
+                tc.post("/api/auth/login", json={"user_name": "admin", "password": "Admin@1234"})
                 return tc.post(
                     "/api/transactions",
                     json={"item_id": item_id, "transaction_type": "OUT", "quantity": 6},
@@ -1770,6 +1795,249 @@ class IMSEndToEndTestCase(unittest.TestCase):
         spec_js = self.client.get("/static/js/spec_ui.js").get_data(as_text=True)
         self.assertIn("/api/items/parse-assembly-bom", spec_js)
         self.assertIn("/api/items/assembly-bom-template", spec_js)
+
+    def test_14_security_hardening(self):
+        self.login_admin()
+
+        # 1) Passwords in DB must be hashed (scrypt/pbkdf2), never plaintext
+        db = self.app.extensions["db"]
+        with db.cursor() as cur:
+            cur.execute("SELECT user_name, password_hash, is_active, token_version FROM app_user WHERE user_name IN ('admin', 'sara');")
+            users_db = {r["user_name"]: dict(r) for r in cur.fetchall()}
+
+        self.assertTrue(
+            users_db["admin"]["password_hash"].startswith(("scrypt:", "pbkdf2:")),
+            users_db["admin"]["password_hash"],
+        )
+        self.assertNotEqual(users_db["admin"]["password_hash"], "Admin@1234")
+        self.assertTrue(users_db["sara"]["password_hash"].startswith(("scrypt:", "pbkdf2:")))
+
+        # Password strength policy rejected on weak passwords
+        weak_create = self.client.post(
+            "/api/users",
+            json={
+                "first_name": "Weak",
+                "last_name": "User",
+                "user_name": "weakuser1",
+                "password": "onlyletters",
+            },
+        )
+        self.assertEqual(weak_create.status_code, 400)
+        short_create = self.client.post(
+            "/api/users",
+            json={
+                "first_name": "Short",
+                "last_name": "User",
+                "user_name": "weakuser2",
+                "password": "ab1",
+            },
+        )
+        self.assertEqual(short_create.status_code, 400)
+
+        # Create a dedicated test user to verify blocking & password reset session invalidation
+        sec_user_resp = self.client.post(
+            "/api/users",
+            json={
+                "first_name": "Ali",
+                "last_name": "Operator",
+                "user_name": "ali_sec",
+                "password": "AliPass123",
+            },
+        )
+        self.assertEqual(sec_user_resp.status_code, 201)
+        ali_id = sec_user_resp.get_json()["user"]["id"]
+
+        # 2) CSRF protection: missing/wrong X-CSRF-Token returns 403
+        cat_res = self._get_category_by_path("Electronic > Resistor")["id"]
+        no_csrf = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "NO-CSRF-BLOCKED",
+                "category_id": cat_res,
+                "location": "S1",
+                "specs": {"model": "X"},
+            },
+            skip_csrf=True,
+        )
+        self.assertEqual(no_csrf.status_code, 403)
+        bad_csrf = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "BAD-CSRF-BLOCKED",
+                "category_id": cat_res,
+                "location": "S1",
+                "specs": {"model": "X"},
+            },
+            headers={"X-CSRF-Token": "wrong-token"},
+            skip_csrf=True,
+        )
+        self.assertEqual(bad_csrf.status_code, 403)
+
+        # 3) Open redirect safety check & external login.js CSP compliance
+        for bad_next in ("//evil.com", "/\\evil.com", "https://evil.com", "javascript:alert(1)"):
+            self.assertEqual(sanitize_next_url(bad_next), "/")
+        self.assertEqual(sanitize_next_url("/inventory?page=2"), "/inventory?page=2")
+        login_html = self.client.get("/login", follow_redirects=False)
+        # Logout first to inspect /login response & headers
+        self.client.post("/api/auth/logout")
+        login_page = self.client.get("/login")
+        self.assertEqual(login_page.status_code, 200)
+        login_body = login_page.get_data(as_text=True)
+        self.assertIn('meta name="csrf-token"', login_body)
+        self.assertIn("/static/js/pages/login.js", login_body)
+        self.assertNotIn("window.location.href = nextUrl", login_body)
+        self.assertEqual(login_page.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(login_page.headers.get("X-Frame-Options"), "DENY")
+        self.assertIn("script-src 'self'", login_page.headers.get("Content-Security-Policy", ""))
+
+        # 4) Login rate limiting (429 + Retry-After after 5 failed attempts from isolated IP)
+        with self.app.test_client() as brute_client:
+            env = {"REMOTE_ADDR": "198.51.100.77"}
+            for _ in range(5):
+                r_fail = brute_client.post(
+                    "/api/auth/login",
+                    json={"user_name": "ali_sec", "password": "WrongPassword9"},
+                    environ_base=env,
+                )
+                self.assertEqual(r_fail.status_code, 401)
+            r_limited = brute_client.post(
+                "/api/auth/login",
+                json={"user_name": "ali_sec", "password": "WrongPassword9"},
+                environ_base=env,
+            )
+            self.assertEqual(r_limited.status_code, 429)
+            self.assertIn("Retry-After", r_limited.headers)
+
+        # 5) Session invalidation via user blocking & password change + employee users privacy
+        ali_client1 = self.app.test_client()
+        ali_client2 = self.app.test_client()
+        self.assertEqual(
+            ali_client1.post("/api/auth/login", json={"user_name": "ali_sec", "password": "AliPass123"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            ali_client2.post("/api/auth/login", json={"user_name": "ali_sec", "password": "AliPass123"}).status_code,
+            200,
+        )
+        # Non-admin GET /api/users does not leak role_name or transaction_count
+        emp_users = ali_client1.get("/api/users").get_json()["users"]
+        self.assertNotIn("transaction_count", emp_users[0])
+
+        # Ali changes password in client1 -> client2 session invalidated (401) via token_version bump!
+        chg = ali_client1.put(
+            "/api/users/me/password",
+            json={"current_password": "AliPass123", "new_password": "AliPassNew456"},
+        )
+        self.assertEqual(chg.status_code, 200)
+        self.assertEqual(ali_client2.get("/api/auth/me").status_code, 401)
+        self.assertEqual(ali_client1.get("/api/auth/me").status_code, 200)
+
+        # Admin blocks ali_sec -> ali_client1 session immediately fails (401) and re-login returns 403
+        self.login_admin()
+        admin_me = self.client.get("/api/auth/me").get_json()["user"]
+        self.assertEqual(
+            self.client.patch(f"/api/users/{admin_me['id']}/status", json={"is_active": False}).status_code,
+            400,
+        )
+        block_resp = self.client.patch(
+            f"/api/users/{ali_id}/status",
+            json={"is_active": False},
+        )
+        self.assertEqual(block_resp.status_code, 200)
+        self.assertFalse(block_resp.get_json()["user"]["is_active"])
+        self.assertEqual(ali_client1.get("/api/auth/me").status_code, 401)
+
+        relogin_blocked = ali_client1.post(
+            "/api/auth/login",
+            json={"user_name": "ali_sec", "password": "AliPassNew456"},
+        )
+        self.assertEqual(relogin_blocked.status_code, 403)
+
+        # Re-activate ali_sec for clean audit log completion
+        self.assertEqual(
+            self.client.patch(f"/api/users/{ali_id}/status", json={"is_active": True}).status_code,
+            200,
+        )
+
+        # 6) Magic bytes validation (spoofed PDF, spoofed STEP, spoofed XLSX) & sandbox CSP on PDF
+        cp_item = self.client.get("/api/items?item_code=CST-CHASSIS-01").get_json()["items"][0]
+        fake_pdf = self.client.post(
+            f"/api/items/{cp_item['id']}/files/pdf",
+            data={"file": (BytesIO(b"<script>alert(1)</script>"), "evil.pdf")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(fake_pdf.status_code, 400)
+
+        fake_step = self.client.post(
+            f"/api/items/{cp_item['id']}/files/step",
+            data={"file": (BytesIO(b"\x00\x01\x02not-step-data"), "evil.step")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(fake_step.status_code, 400)
+
+        fake_xlsx = self.client.post(
+            "/api/items/parse-assembly-bom",
+            data={"file": (BytesIO(b"not a zip archive"), "fake.xlsx")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(fake_xlsx.status_code, 400)
+
+        inline_pdf = self.client.get(f"/api/items/{cp_item['id']}/files/pdf")
+        self.assertEqual(inline_pdf.status_code, 200)
+        self.assertEqual(inline_pdf.headers.get("Content-Security-Policy"), "sandbox")
+        inline_pdf.close()
+
+        # 7) Formula injection neutralization in Excel export while numeric quantities stay numeric
+        formula_item = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "=EVIL-CODE",
+                "category_id": cat_res,
+                "location": "@LOC",
+                "specs": {"model": "+1+1"},
+                "description": "=CMD('calc')",
+            },
+        ).get_json()["item"]
+        self.client.post(
+            "/api/transactions",
+            json={
+                "item_id": formula_item["id"],
+                "transaction_type": "PURCHASE_IN",
+                "quantity": 5,
+                "price": 1000,
+                "description": "=SUM(1,2)",
+            },
+        )
+        exp_f_inv = self.client.get(f"/api/export/inventory?item_code=EVIL-CODE")
+        ws_f_inv = load_workbook(BytesIO(exp_f_inv.data)).active
+        inv_headers = [c.value for c in ws_f_inv[1]]
+        self.assertEqual(ws_f_inv.cell(row=2, column=1).value, "'=EVIL-CODE")
+        self.assertEqual(ws_f_inv.cell(row=2, column=inv_headers.index("Description") + 1).value, "'=CMD('calc')")
+
+        exp_f_tx = self.client.get(f"/api/export/transactions?item_id={formula_item['id']}")
+        ws_f_tx = load_workbook(BytesIO(exp_f_tx.data)).active
+        tx_f_headers = [c.value for c in ws_f_tx[1]]
+        self.assertEqual(ws_f_tx.cell(row=2, column=tx_f_headers.index("Description") + 1).value, "'=SUM(1,2)")
+        self.assertEqual(ws_f_tx.cell(row=2, column=tx_f_headers.index("Quantity") + 1).value, 5)
+
+        # 8) Security audit logs capture key events cleanly
+        audit_resp = self.client.get("/api/audit-logs?page_size=100")
+        self.assertEqual(audit_resp.status_code, 200)
+        event_types = {row["event_type"] for row in audit_resp.get_json()["logs"]}
+        for expected_evt in (
+            "LOGIN_SUCCESS",
+            "LOGIN_FAILED",
+            "LOGIN_RATE_LIMITED",
+            "CSRF_REJECTED",
+            "USER_CREATED",
+            "PASSWORD_CHANGED",
+            "USER_DEACTIVATED",
+            "LOGIN_BLOCKED_INACTIVE",
+            "FILE_DOWNLOADED",
+        ):
+            self.assertIn(expected_evt, event_types)
+        sec_log_path = Path(self.tmp_instance) / "logs" / "security.log"
+        self.assertTrue(sec_log_path.exists())
 
 
 if __name__ == "__main__":

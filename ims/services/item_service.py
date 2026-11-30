@@ -1257,6 +1257,16 @@ def save_custom_part_file(
         dest_path.unlink(missing_ok=True)
         raise AppError("Uploaded file is empty.")
 
+    kind_lower = (file_kind or "").strip().lower()
+    with dest_path.open("rb") as fh:
+        head = fh.read(2048)
+    if kind_lower == "pdf" and b"%PDF-" not in head[:1024]:
+        dest_path.unlink(missing_ok=True)
+        raise AppError("Uploaded file is not a valid PDF document.")
+    if kind_lower == "step" and (b"ISO-10303-21" not in head or b"\x00" in head):
+        dest_path.unlink(missing_ok=True)
+        raise AppError("Uploaded file is not a valid STEP CAD file.")
+
     db = get_db()
     old_rel_path = None
     try:

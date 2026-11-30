@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import time
 import uuid
+import zipfile
 from werkzeug.utils import secure_filename
 from ims.db import AppError
 
@@ -217,6 +218,54 @@ def purge_old_uploads(upload_dir: str | Path, max_age_seconds: int = 3600) -> No
                 pass
 
 
+_MAX_XLSX_ZIP_ENTRIES = 500
+_MAX_XLSX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024  # 100 MB
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_excel_cell(value):
+    """Prevent spreadsheet formula injection by quoting string cells starting with trigger chars."""
+    if value is None or not isinstance(value, str):
+        return value
+    if not value:
+        return value
+    stripped = value.lstrip()
+    if value[0] in _FORMULA_PREFIXES or (stripped and stripped[0] in _FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
+
+
+def validate_xlsx_file(path: Path) -> None:
+    """Validate ZIP magic bytes, OOXML structure, and bounded uncompressed size (anti Zip-Bomb)."""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(4)
+    except OSError as exc:
+        raise AppError("Failed to read uploaded Excel file.") from exc
+
+    if head not in (b"PK\x03\x04", b"PK\x05\x06"):
+        raise AppError("Uploaded file is not a valid Excel (.xlsx) workbook.")
+
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > _MAX_XLSX_ZIP_ENTRIES:
+                raise AppError("Uploaded Excel archive contains too many entries.")
+            total_uncompressed = 0
+            names = set()
+            for info in infos:
+                names.add(info.filename)
+                total_uncompressed += info.file_size
+                if total_uncompressed > _MAX_XLSX_UNCOMPRESSED_BYTES:
+                    raise AppError("Uploaded Excel workbook exceeds safe uncompressed size limit.")
+            if "[Content_Types].xml" not in names:
+                raise AppError("Uploaded file is not a valid Excel (.xlsx) workbook.")
+    except AppError:
+        raise
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise AppError("Uploaded file is not a valid Excel (.xlsx) workbook.") from exc
+
+
 def save_uploaded_xlsx(file_storage, upload_dir: str | Path, prefix: str = "upload") -> tuple[str, Path]:
     """Validate and save an uploaded .xlsx file under a unique ID."""
     if not file_storage or not file_storage.filename:
@@ -233,6 +282,11 @@ def save_uploaded_xlsx(file_storage, upload_dir: str | Path, prefix: str = "uplo
     upload_id = f"{prefix}_{uuid.uuid4().hex}"
     dest = root / f"{upload_id}.xlsx"
     file_storage.save(dest)
+    try:
+        validate_xlsx_file(dest)
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
     return upload_id, dest
 
 

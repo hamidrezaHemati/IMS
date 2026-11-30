@@ -110,6 +110,36 @@ export function translateServerError(msg) {
   if (/Excel file must contain Item Code and Quantity columns/i.test(text) || /Column mapping must identify both Item Code and Quantity/i.test(text)) {
     return "فایل اکسل باید شامل ستون‌های کد قطعه (item_code) و تعداد (quantity) باشد.";
   }
+  if (/Password must be at least 8 characters/i.test(text)) {
+    return "رمز عبور باید حداقل ۸ کاراکتر باشد.";
+  }
+  if (/Password must not exceed 128 characters/i.test(text)) {
+    return "رمز عبور نباید بیشتر از ۱۲۸ کاراکتر باشد.";
+  }
+  if (/Password must contain at least one letter and one digit/i.test(text)) {
+    return "رمز عبور باید حداقل شامل یک حرف انگلیسی و یک عدد باشد.";
+  }
+  if (/Too many failed login attempts/i.test(text)) {
+    return "تعداد تلاش‌های ناموفق ورود بیش از حد مجاز است. لطفاً دقایقی دیگر دوباره تلاش کنید.";
+  }
+  if (/account has been deactivated/i.test(text)) {
+    return "این حساب کاربری غیرفعال (مسدود) شده است. با مدیر سیستم تماس بگیرید.";
+  }
+  if (/cannot deactivate your own account/i.test(text)) {
+    return "امکان مسدودسازی حساب کاربری خودتان وجود ندارد.";
+  }
+  if (/Invalid or missing CSRF token/i.test(text) || /Cross-origin request blocked/i.test(text)) {
+    return "نشست امنیتی نامعتبر است؛ لطفاً صفحه را تازه‌سازی کنید.";
+  }
+  if (/not a valid PDF document/i.test(text)) {
+    return "فایل انتخاب‌شده یک سند PDF معتبر نیست.";
+  }
+  if (/not a valid STEP CAD file/i.test(text)) {
+    return "فایل انتخاب‌شده یک فایل سه‌بعدی STEP معتبر نیست.";
+  }
+  if (/not a valid Excel \(\.xlsx\) workbook/i.test(text)) {
+    return "فایل انتخاب‌شده یک فایل اکسل معتبر (.xlsx) نیست.";
+  }
   return text;
 }
 

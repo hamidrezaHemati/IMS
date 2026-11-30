@@ -1,6 +1,39 @@
 /**
- * ابزارهای متمرکز ارتباط با API و دریافت فایل اکسل
+ * ابزارهای متمرکز ارتباط با API و دریافت فایل اکسل (همراه با ارسال خودکار توکن CSRF)
  */
+
+let _csrfTokenCache = null;
+
+function getCsrfToken() {
+  if (_csrfTokenCache) return _csrfTokenCache;
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  const val = meta ? meta.getAttribute("content") : "";
+  if (val) _csrfTokenCache = val;
+  return val || "";
+}
+
+export function setCsrfToken(token) {
+  if (!token) return;
+  _csrfTokenCache = token;
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  if (meta) {
+    meta.setAttribute("content", token);
+  }
+}
+
+function attachCsrfIfNeeded(opts) {
+  const method = String(opts.method || "GET").toUpperCase();
+  opts.credentials = "same-origin";
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    const token = getCsrfToken();
+    if (token) {
+      opts.headers = {
+        "X-CSRF-Token": token,
+        ...(opts.headers || {}),
+      };
+    }
+  }
+}
 
 export async function apiFetch(url, options = {}) {
   const opts = { ...options };
@@ -13,6 +46,7 @@ export async function apiFetch(url, options = {}) {
     };
     opts.body = JSON.stringify(opts.body);
   }
+  attachCsrfIfNeeded(opts);
 
   const response = await fetch(url, opts);
 
@@ -25,6 +59,9 @@ export async function apiFetch(url, options = {}) {
   let payload = null;
   if (contentType.includes("application/json")) {
     payload = await response.json();
+    if (payload && payload.csrf_token) {
+      setCsrfToken(payload.csrf_token);
+    }
   } else if (!response.ok) {
     const text = await response.text();
     throw new Error(text || `خطا در انجام درخواست (${response.status})`);
@@ -63,6 +100,7 @@ export async function downloadExcel(url, options = {}, fallbackName = "report.xl
     };
     opts.body = JSON.stringify(opts.body);
   }
+  attachCsrfIfNeeded(opts);
 
   const response = await fetch(url, opts);
   if (response.status === 401) {

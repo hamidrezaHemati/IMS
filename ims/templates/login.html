@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token }}">
   <title>ورود — سامانه مدیریت انبار</title>
   <link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='img/logo.jpg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
@@ -36,38 +37,6 @@
     </div>
   </div>
 
-  <script type="module">
-    import { apiFetch } from "{{ url_for('static', filename='js/api.js') }}";
-    import { translateServerError } from "{{ url_for('static', filename='js/ui.js') }}";
-
-    const form = document.getElementById("login-form");
-    const errBox = document.getElementById("login-error");
-    const submitBtn = document.getElementById("login-submit");
-
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      errBox.classList.add("hidden");
-      submitBtn.disabled = true;
-      submitBtn.textContent = "در حال ورود...";
-
-      try {
-        await apiFetch("/api/auth/login", {
-          method: "POST",
-          body: {
-            user_name: document.getElementById("user_name").value,
-            password: document.getElementById("password").value,
-          },
-        });
-        const params = new URLSearchParams(window.location.search);
-        const nextUrl = params.get("next") || "/";
-        window.location.href = nextUrl.startsWith("/") ? nextUrl : "/";
-      } catch (err) {
-        errBox.textContent = translateServerError(err.message);
-        errBox.classList.remove("hidden");
-        submitBtn.disabled = false;
-        submitBtn.textContent = "ورود به سامانه";
-      }
-    });
-  </script>
+  <script type="module" src="{{ url_for('static', filename='js/pages/login.js') }}"></script>
 </body>
 </html>

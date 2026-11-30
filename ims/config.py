@@ -1,5 +1,6 @@
 """Application and database configuration loader."""
 
+from datetime import timedelta
 import os
 import secrets
 from pathlib import Path
@@ -66,15 +67,33 @@ def build_flask_config(test_config: dict | None = None) -> dict:
     upload_dir.mkdir(parents=True, exist_ok=True)
     item_files_dir = instance_dir / "item_files"
     item_files_dir.mkdir(parents=True, exist_ok=True)
+    log_dir = instance_dir / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+
+    same_site = os.environ.get("IMS_COOKIE_SAMESITE", "Lax").strip() or "Lax"
+    cookie_secure = os.environ.get("IMS_COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
+    session_minutes = max(5, int(os.environ.get("IMS_SESSION_MINUTES", "60")))
+    trusted_proxies = max(0, int(os.environ.get("IMS_TRUSTED_PROXIES", "0")))
 
     config = {
         "SECRET_KEY": _load_or_create_secret_key(instance_dir),
         "INSTANCE_DIR": str(instance_dir),
         "UPLOAD_DIR": str(upload_dir),
         "ITEM_FILES_DIR": str(item_files_dir),
+        "LOG_DIR": str(log_dir),
         "MAX_CONTENT_LENGTH": 50 * 1024 * 1024,  # 50 MB max upload (supports CAD STEP files)
+        "SESSION_COOKIE_NAME": "ims_session",
         "SESSION_COOKIE_HTTPONLY": True,
-        "SESSION_COOKIE_SAMESITE": "Lax",
+        "SESSION_COOKIE_SAMESITE": same_site,
+        "SESSION_COOKIE_SECURE": cookie_secure,
+        "PERMANENT_SESSION_LIFETIME": timedelta(minutes=session_minutes),
+        "SESSION_REFRESH_EACH_REQUEST": True,
+        "TRUSTED_PROXY_COUNT": trusted_proxies,
+        "CSRF_ENABLED": True,
+        "LOGIN_RATE_LIMIT_ENABLED": True,
+        "LOGIN_RATE_LIMIT_MAX_ATTEMPTS": 5,
+        "LOGIN_RATE_LIMIT_WINDOW_SECONDS": 300,
+        "LOGIN_RATE_LIMIT_LOCKOUT_SECONDS": 900,
         "JSON_SORT_KEYS": False,
         "DB_CONFIG": load_db_config(
             (test_config or {}).get("DB_CONFIG_PATH")
