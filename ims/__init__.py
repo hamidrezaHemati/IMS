@@ -5,9 +5,17 @@ from decimal import Decimal
 from flask import Flask, jsonify, request
 from flask.json.provider import DefaultJSONProvider
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 from ims.auth import get_current_user
 from ims.config import build_flask_config
 from ims.db import AppError, Database
+from ims.security import (
+    LoginRateLimiter,
+    apply_security_headers,
+    configure_security_file_logger,
+    enforce_csrf_protection,
+    get_csrf_token,
+)
 
 
 class ImsJsonProvider(DefaultJSONProvider):
@@ -34,12 +42,30 @@ def create_app(test_config: dict | None = None) -> Flask:
     cfg = build_flask_config(test_config)
     app.config.update(cfg)
 
+    proxy_count = int(app.config.get("TRUSTED_PROXY_COUNT", 0))
+    if proxy_count > 0:
+        app.wsgi_app = ProxyFix(
+            app.wsgi_app,
+            x_for=proxy_count,
+            x_proto=proxy_count,
+            x_host=proxy_count,
+            x_prefix=proxy_count,
+        )
+
     db = Database(app.config["DB_CONFIG"])
     app.extensions["db"] = db
+    app.extensions["login_limiter"] = LoginRateLimiter()
+    configure_security_file_logger(app.config["LOG_DIR"])
 
     @app.context_processor
     def inject_globals():
-        return {"current_user": get_current_user()}
+        return {
+            "current_user": get_current_user(),
+            "csrf_token": get_csrf_token(),
+        }
+
+    app.before_request(enforce_csrf_protection)
+    app.after_request(apply_security_headers)
 
     @app.errorhandler(AppError)
     def handle_app_error(exc: AppError):

@@ -4,6 +4,7 @@ from flask import Blueprint, current_app, jsonify, make_response, request, send_
 from ims.auth import get_current_user, login_required
 from ims.db import AppError
 from ims.item_specs import get_public_schema
+from ims.security import log_security_event
 from ims.services import assembly_service, item_service
 from ims.utils import parse_bool_param, parse_optional_int
 
@@ -80,6 +81,7 @@ def update_item(item_id: int):
 @bp.post("/<int:item_id>/files/<string:file_kind>")
 @login_required
 def upload_custom_file(item_id: int, file_kind: str):
+    user = get_current_user()
     uploaded = request.files.get("file")
     item = item_service.save_custom_part_file(
         item_id=item_id,
@@ -87,18 +89,33 @@ def upload_custom_file(item_id: int, file_kind: str):
         uploaded_file=uploaded,
         files_dir=current_app.config["ITEM_FILES_DIR"],
     )
+    log_security_event(
+        "FILE_UPLOADED",
+        user_id=user["id"],
+        user_name=user["user_name"],
+        success=True,
+        details=f"item_id={item_id} kind={file_kind}",
+    )
     return jsonify({"item": item})
 
 
 @bp.get("/<int:item_id>/files/<string:file_kind>")
 @login_required
 def download_custom_file(item_id: int, file_kind: str):
+    user = get_current_user()
     abs_path, dl_name, mimetype = item_service.get_custom_part_file(
         item_id=item_id,
         file_kind=file_kind,
         files_dir=current_app.config["ITEM_FILES_DIR"],
     )
     force_download = parse_bool_param(request.args.get("download")) or file_kind.lower() == "step"
+    log_security_event(
+        "FILE_DOWNLOADED",
+        user_id=user["id"],
+        user_name=user["user_name"],
+        success=True,
+        details=f"item_id={item_id} kind={file_kind} filename={dl_name}",
+    )
     return send_file(
         abs_path,
         mimetype=mimetype,
@@ -110,10 +127,18 @@ def download_custom_file(item_id: int, file_kind: str):
 @bp.delete("/<int:item_id>/files/<string:file_kind>")
 @login_required
 def remove_custom_file(item_id: int, file_kind: str):
+    user = get_current_user()
     item = item_service.delete_custom_part_file(
         item_id=item_id,
         file_kind=file_kind,
         files_dir=current_app.config["ITEM_FILES_DIR"],
+    )
+    log_security_event(
+        "FILE_DELETED",
+        user_id=user["id"],
+        user_name=user["user_name"],
+        success=True,
+        details=f"item_id={item_id} kind={file_kind}",
     )
     return jsonify({"item": item})
 

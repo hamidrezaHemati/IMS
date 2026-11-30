@@ -13,7 +13,7 @@ from ims.services.transaction_service import (
     get_transaction_type_label_fa,
     list_transactions,
 )
-from ims.utils import clean_text
+from ims.utils import clean_text, sanitize_excel_cell
 
 
 def _style_header(ws, row_idx: int, col_count: int) -> None:
@@ -158,27 +158,27 @@ def _populate_inventory_worksheet(
             if f["kind"] in ("mm", "computed_mm"):
                 spec_cells.append(float(raw_v) if raw_v is not None else None)
             else:
-                spec_cells.append(raw_v if raw_v is not None else "")
+                spec_cells.append(sanitize_excel_cell(raw_v) if raw_v is not None else "")
 
         extra_cells: list = []
         if spec_type == "custom_part":
             extra_cells = [
-                specs.get("pdf_original_name") or ("Yes" if specs.get("has_pdf") else ""),
-                specs.get("step_original_name") or ("Yes" if specs.get("has_step") else ""),
+                sanitize_excel_cell(specs.get("pdf_original_name") or ("Yes" if specs.get("has_pdf") else "")),
+                sanitize_excel_cell(specs.get("step_original_name") or ("Yes" if specs.get("has_step") else "")),
             ]
         elif spec_type == "assembled_item":
             extra_cells = [
-                item.get("_bom_summary", ""),
-                item.get("_serials_summary", ""),
+                sanitize_excel_cell(item.get("_bom_summary", "")),
+                sanitize_excel_cell(item.get("_serials_summary", "")),
             ]
 
         ws.append([
-            item["item_code"],
-            item["category_name"] or "",
-            item["subcategory_name"] or "",
+            sanitize_excel_cell(item["item_code"]),
+            sanitize_excel_cell(item["category_name"] or ""),
+            sanitize_excel_cell(item["subcategory_name"] or ""),
             *spec_cells,
             *extra_cells,
-            item["location"],
+            sanitize_excel_cell(item["location"]),
             qty,
             float(wac) if wac is not None else None,
             float(lpc) if lpc is not None else None,
@@ -186,7 +186,7 @@ def _populate_inventory_worksheet(
             float(val_lpc) if val_lpc is not None else None,
             item.get("inventory_updated_at_jalali")
             or format_jalali_datetime(item.get("inventory_updated_at")),
-            item["description"] or "",
+            sanitize_excel_cell(item["description"] or ""),
         ])
 
     for r_idx in range(2, len(items) + 2):
@@ -319,19 +319,19 @@ def export_transactions_xlsx(filters: dict) -> bytes:
             tx["id"],
             created_str,
             get_transaction_type_label_fa(tx["transaction_type"]),
-            tx["item_code"],
-            tx.get("item_type_label_en") or "",
-            tx["category_name"] or "",
-            tx["subcategory_name"] or "",
-            tx.get("spec_summary") or tx.get("display_name") or "",
-            tx["user_name"],
+            sanitize_excel_cell(tx["item_code"]),
+            sanitize_excel_cell(tx.get("item_type_label_en") or ""),
+            sanitize_excel_cell(tx["category_name"] or ""),
+            sanitize_excel_cell(tx["subcategory_name"] or ""),
+            sanitize_excel_cell(tx.get("spec_summary") or tx.get("display_name") or ""),
+            sanitize_excel_cell(tx["user_name"]),
             signed_qty,
             int(tx["stock_before"]),
             int(tx["stock_after"]),
             float(tx["price"]) if tx["price"] is not None else None,
             float(tx["unit_cost_snapshot"]) if tx["unit_cost_snapshot"] is not None else None,
             float(tx["transaction_cost_snapshot"]) if tx["transaction_cost_snapshot"] is not None else None,
-            tx["description"] or "",
+            sanitize_excel_cell(tx["description"] or ""),
         ])
 
     for r_idx in range(2, len(rows) + 2):

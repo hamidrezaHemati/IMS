@@ -13,7 +13,7 @@ from ims.services.item_service import (
     ITEM_SPECS_SELECT_SQL,
     hydrate_spec_fields,
 )
-from ims.utils import clean_text, normalize_persian_text, parse_positive_int, resolve_uploaded_xlsx
+from ims.utils import clean_text, normalize_persian_text, parse_positive_int, resolve_uploaded_xlsx, sanitize_excel_cell
 
 
 BOM_FIELD_ALIASES = {
@@ -434,8 +434,8 @@ def export_bom_report_xlsx(analysis: dict) -> bytes:
             status_note = "Complete"
 
         ws_cost.append([
-            row["item_code"],
-            row["item_name"],
+            sanitize_excel_cell(row["item_code"]),
+            sanitize_excel_cell(row["item_name"]),
             row["required_qty"],
             float(row["weighted_avg_cost"]) if row["weighted_avg_cost"] is not None else "Unavailable",
             float(row["wac_line_total"]) if row["wac_line_total"] is not None else "Unavailable",
@@ -489,13 +489,14 @@ def export_bom_report_xlsx(analysis: dict) -> bytes:
     _style_header_row(ws_avail, 1, len(avail_headers))
 
     for row in analysis["availability_report"]:
+        raw_specs = row.get("spec_summary") if row.get("spec_summary") and row.get("spec_summary") != "—" else (row.get("display_name") or row.get("bom_item_name") or "")
         ws_avail.append([
-            row["item_code"],
-            row.get("item_type") or "",
-            row.get("spec_summary") if row.get("spec_summary") and row.get("spec_summary") != "—" else (row.get("display_name") or row.get("bom_item_name") or ""),
-            row["category_name"] or "",
-            row["subcategory_name"] or "",
-            row["location"] or "",
+            sanitize_excel_cell(row["item_code"]),
+            sanitize_excel_cell(row.get("item_type") or ""),
+            sanitize_excel_cell(raw_specs),
+            sanitize_excel_cell(row["category_name"] or ""),
+            sanitize_excel_cell(row["subcategory_name"] or ""),
+            sanitize_excel_cell(row["location"] or ""),
             row["required_qty"],
             row["available_qty"] if row["available_qty"] is not None else "N/A",
             row["shortage"],
@@ -512,10 +513,10 @@ def export_bom_report_xlsx(analysis: dict) -> bytes:
     for bad in analysis["invalid_rows"]:
         ws_inv.append([
             bad["row_number"],
-            bad["item_code"] or "",
-            bad["item_name"] or "",
-            bad["quantity"] or "",
-            bad["error"],
+            sanitize_excel_cell(bad["item_code"] or ""),
+            sanitize_excel_cell(bad["item_name"] or ""),
+            sanitize_excel_cell(bad["quantity"] or ""),
+            sanitize_excel_cell(bad["error"]),
         ])
     _auto_fit_columns(ws_inv)
 
