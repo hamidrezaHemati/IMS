@@ -12,15 +12,33 @@
 
 <section class="card" style="margin-bottom:20px;">
   <div class="card-header">
-    <h2 class="card-title">خروجی سریع موجودی فعلی (.xlsx)</h2>
+    <h2 class="card-title">خروجی سریع موجودی انبار (.xlsx)</h2>
   </div>
-  <div class="card-body" style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
-    <p class="text-secondary" style="margin:0;">فایل اکسل کامل و به‌روز تمام قطعات و موجودی انبار را مستقیماً از پایگاه داده PostgreSQL دریافت کنید.</p>
-    <button type="button" id="r-dl-inv" class="btn btn-primary">دانلود گزارش کامل موجودی (.xlsx)</button>
+  <div class="card-body" style="display:flex;flex-direction:column;gap:14px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+      <p class="text-secondary" style="margin:0;">فایل اکسل کامل و به‌روز موجودی لحظه‌ای تمام قطعات انبار را مستقیماً از پایگاه داده PostgreSQL دریافت کنید.</p>
+      <button type="button" id="r-dl-inv" class="btn btn-primary">دانلود گزارش کامل موجودی فعلی (.xlsx)</button>
+    </div>
+
+    <div style="padding-top:12px;border-top:1px dashed var(--border-color);display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+      <div class="field" style="min-width:240px;max-width:300px;margin:0;">
+        <label for="r-as-of-date">خروجی سریع موجودی به تاریخ (پایان روز شمسی)</label>
+        <div class="jdate-wrap">
+          <input id="r-as-of-date" class="input ltr jdate-input" type="text" inputmode="numeric" autocomplete="off" placeholder="مثلاً 1405/08/30" data-jalali-date>
+          <button type="button" class="jdate-trigger" data-jdate-toggle="r-as-of-date" aria-label="انتخاب تاریخ شمسی">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          </button>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span class="text-muted" style="font-size:0.82rem;">محاسبه دقیق تعداد، قیمت میانگین و آخرین خرید تا پایان روز انتخابی</span>
+        <button type="button" id="r-dl-as-of" class="btn btn-accent">دانلود اکسل موجودی به این تاریخ (.xlsx)</button>
+      </div>
+    </div>
   </div>
 </section>
 
-<!-- فیلتر، پیش‌نمایش و خروجی اکسل پیشرفته موجودی فعلی -->
+<!-- فیلتر، پیش‌نمایش و خروجی اکسل پیشرفته موجودی فعلی و تاریخی -->
 <div id="export">
   <section class="card">
     <div class="card-header">
@@ -33,10 +51,19 @@
 
     <div class="card-body" style="border-bottom:1px solid var(--border-color);">
       <div class="alert alert-info" style="margin-bottom:12px;font-size:0.84rem;">
-        در صورت انتخاب همه انواع یا ترکیب چند نوع قطعه، فایل اکسل خروجی به‌صورت خودکار دارای <strong>چند شیت مجزا</strong> (یک شیت برای هر نوع قطعه با ستون‌های فنی اختصاصی) خواهد بود.
+        در صورت انتخاب همه انواع یا ترکیب چند نوع قطعه، فایل اکسل خروجی به‌صورت خودکار دارای <strong>چند شیت مجزا</strong> (یک شیت برای هر نوع قطعه با ستون‌های فنی اختصاصی) خواهد بود. برای گزارش حسابداری پایان روز خاص، فیلد <strong>موجودی تا تاریخ</strong> را پر کنید.
       </div>
       <div id="ex-filters" class="filter-collapsible">
         <div class="form-grid">
+          <div class="field">
+            <label for="ex-as-of-date">موجودی تا پایان تاریخ (شمسی)</label>
+            <div class="jdate-wrap">
+              <input id="ex-as-of-date" class="input ltr jdate-input" type="text" inputmode="numeric" autocomplete="off" placeholder="خالی = موجودی فعلی" data-jalali-date>
+              <button type="button" class="jdate-trigger" data-jdate-toggle="ex-as-of-date" aria-label="انتخاب تاریخ شمسی">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              </button>
+            </div>
+          </div>
           <div class="field"><label for="ex-search">جستجوی کلی</label><input id="ex-search" class="input" type="text" placeholder="کد، مدل، ابعاد (mm)، کشو..."></div>
           <div class="field">
             <label for="ex-item-type">نوع قطعه</label>
@@ -52,6 +79,9 @@
           <div class="field"><label for="ex-max-qty">حداکثر موجودی</label><input id="ex-max-qty" class="input" type="number" min="0" step="1"></div>
           <div class="field"><label for="ex-below">کمتر از تعداد (&lt;)</label><input id="ex-below" class="input" type="number" min="0" step="1"></div>
           <div class="field" style="justify-content:flex-end;">
+            <label class="checkbox-row"><input id="ex-in-stock-only" type="checkbox"><span>فقط کالاهای دارای موجودی (&gt; ۰)</span></label>
+          </div>
+          <div class="field" style="justify-content:flex-end;">
             <label class="checkbox-row"><input id="ex-zero" type="checkbox"><span>فقط کالاهای با موجودی صفر</span></label>
           </div>
         </div>
@@ -64,13 +94,15 @@
       </div>
     </div>
 
+    <div id="ex-valuation-bar" class="card-body hidden" style="background:var(--bg-subtle);border-bottom:1px solid var(--border-color);padding:10px 18px;"></div>
+
     <div id="ex-table-scroll" class="table-wrap desktop-table-only scroll-table scroll-table-8">
       <table class="table">
         <thead>
           <tr>
             <th>کد قطعه</th>
-            <th>نوع</th>
             <th>دسته‌بندی</th>
+            <th>نوع</th>
             <th>مشخصات فنی</th>
             <th>محل نگهداری</th>
             <th class="text-right">موجودی فعلی</th>

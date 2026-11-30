@@ -1,9 +1,10 @@
 import { apiFetch, buildQuery, downloadExcel } from "../api.js";
 import {
   collectDynamicFilterParams,
+  formatSpecTextHtml,
   getSpecSchema,
   inferFilterModeFromSelects,
-  itemTypeBadge,
+  itemSubcategoryBadge,
   renderDynamicFilterFields,
   resetDynamicFilterFields,
 } from "../spec_ui.js";
@@ -58,6 +59,7 @@ function getInventoryExportFilters() {
   const parentCat = document.getElementById("ex-parent-cat").value;
   const subCat = document.getElementById("ex-sub-cat").value;
   return {
+    as_of_date: document.getElementById("ex-as-of-date").value.trim(),
     search: document.getElementById("ex-search").value,
     item_type: document.getElementById("ex-item-type").value,
     category_id: subCat || parentCat,
@@ -66,18 +68,50 @@ function getInventoryExportFilters() {
     min_quantity: document.getElementById("ex-min-qty").value,
     max_quantity: document.getElementById("ex-max-qty").value,
     below_threshold: document.getElementById("ex-below").value,
+    in_stock_only: document.getElementById("ex-in-stock-only").checked ? "true" : "",
     zero_stock: document.getElementById("ex-zero").checked ? "true" : "",
     ...collectDynamicFilterParams(document.getElementById("ex-spec-filters")),
   };
+}
+
+function renderValuationBar(data) {
+  const bar = document.getElementById("ex-valuation-bar");
+  if (!bar) return;
+  const s = data.summary || {};
+  const asOf = data.as_of_date;
+  const modeBadge = asOf
+    ? `<span class="badge badge-warning ltr">موجودی تا پایان روز: ${escapeHtml(asOf)}</span>`
+    : `<span class="badge badge-info">موجودی لحظه‌ای فعلی</span>`;
+
+  const wacWarn = s.wac_missing_cost_items > 0
+    ? ` <span class="text-warning" style="font-size:0.78rem;">(ناقص: ${fmtQty(s.wac_missing_cost_items)} قلم بدون قیمت)</span>`
+    : "";
+  const lpcWarn = s.lpc_missing_cost_items > 0
+    ? ` <span class="text-warning" style="font-size:0.78rem;">(ناقص: ${fmtQty(s.lpc_missing_cost_items)} قلم بدون قیمت)</span>`
+    : "";
+
+  bar.classList.remove("hidden");
+  bar.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:0.86rem;">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        ${modeBadge}
+        <span>تعداد کل واحدهای منطبق: <strong class="num">${fmtQty(s.total_quantity || 0)}</strong></span>
+      </div>
+      <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+        <span>ارزش (قیمت میانگین): <strong class="num">${fmtPriceInline(s.wac_known_value, "۰ ریال")}</strong>${wacWarn}</span>
+        <span>ارزش (آخرین خرید): <strong class="num">${fmtPriceInline(s.lpc_known_value, "۰ ریال")}</strong>${lpcWarn}</span>
+      </div>
+    </div>
+  `;
 }
 
 function renderPreviewRow(it) {
   return `
     <tr class="clickable" data-item-id="${it.id}">
       <td class="mono"><strong>${escapeHtml(it.item_code)}</strong></td>
-      <td>${itemTypeBadge(it.item_type, it.item_type_label_fa)}</td>
-      <td>${escapeHtml(it.category_path)}</td>
-      <td>${escapeHtml(it.spec_summary || it.display_name || "—")}</td>
+      <td>${escapeHtml(it.category_name || "—")}</td>
+      <td>${itemSubcategoryBadge(it.subcategory_name, it.item_type)}</td>
+      <td>${formatSpecTextHtml(it.spec_summary || it.display_name)}</td>
       <td>${escapeHtml(it.location)}</td>
       <td class="text-right">${stockBadge(it.quantity)}</td>
       <td class="text-right num">${fmtPriceHtml(it.weighted_avg_cost, "نامشخص")}</td>
@@ -91,21 +125,21 @@ function renderPreviewMobileCard(it) {
       <div class="mobile-item-head">
         <div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            ${itemTypeBadge(it.item_type, it.item_type_label_fa)}
+            ${itemSubcategoryBadge(it.subcategory_name, it.item_type)}
             <strong class="mono">${escapeHtml(it.item_code)}</strong>
           </div>
           ${
             it.display_name && it.display_name !== it.item_code
-              ? `<div style="font-weight:600;margin-top:2px;">${escapeHtml(it.display_name)}</div>`
+              ? `<div style="font-weight:600;margin-top:2px;">${formatSpecTextHtml(it.display_name)}</div>`
               : ""
           }
-          <div class="text-muted" style="font-size:0.78rem;">${escapeHtml(it.category_path)}</div>
+          <div class="text-muted" style="font-size:0.78rem;">دسته‌بندی: ${escapeHtml(it.category_name || "—")}</div>
         </div>
         ${stockBadge(it.quantity)}
       </div>
       <div class="mobile-item-meta">
         <div><span class="text-muted">محل:</span> ${escapeHtml(it.location)}</div>
-        <div><span class="text-muted">مشخصات:</span> ${escapeHtml(it.spec_summary || "—")}</div>
+        <div><span class="text-muted">مشخصات:</span> ${formatSpecTextHtml(it.spec_summary)}</div>
         <div><span class="text-muted">قیمت میانگین:</span> <span class="num">${fmtPriceInline(it.weighted_avg_cost, "نامشخص")}</span></div>
         <div><span class="text-muted">آخرین خرید:</span> <span class="num">${fmtPriceInline(it.last_purchase_cost, "نامشخص")}</span></div>
       </div>
@@ -170,6 +204,7 @@ async function loadPreview(reset = true) {
     previewLoaded += rows.length;
 
     if (reset) {
+      renderValuationBar(data);
       if (!rows.length) {
         tbody.innerHTML = `<tr><td colspan="8" class="empty-state">هیچ قطعه‌ای مطابق فیلترهای انتخابی یافت نشد.</td></tr>`;
         mobile.innerHTML = `<div class="empty-state">هیچ قطعه‌ای مطابق فیلترهای انتخابی یافت نشد.</div>`;
@@ -214,6 +249,21 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
+  document.getElementById("r-dl-as-of").addEventListener("click", async () => {
+    const asOfVal = document.getElementById("r-as-of-date").value.trim();
+    if (!asOfVal) {
+      toast("لطفاً ابتدا تاریخ شمسی مورد نظر را انتخاب یا وارد کنید.", "warning");
+      return;
+    }
+    try {
+      const qs = buildQuery({ as_of_date: asOfVal });
+      await downloadExcel(`/api/export/inventory${qs}`, {}, `inventory_report_as_of_${asOfVal.replace(/\//g, "")}.xlsx`);
+      toast(`فایل اکسل موجودی تا تاریخ ${asOfVal} دانلود شد.`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
   try {
     const [schema, catData] = await Promise.all([getSpecSchema(), apiFetch("/api/categories")]);
     allCategories = catData.categories || [];
@@ -235,7 +285,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       loadPreview(true);
     });
   });
-  document.getElementById("ex-zero").addEventListener("change", () => loadPreview(true));
+  ["ex-as-of-date", "ex-in-stock-only", "ex-zero"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", () => loadPreview(true));
+  });
 
   document.getElementById("ex-inv-apply-btn").addEventListener("click", () => loadPreview(true));
 
@@ -249,8 +301,12 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("ex-inv-dl-btn").addEventListener("click", async () => {
     try {
-      const qs = buildQuery(getInventoryExportFilters());
-      await downloadExcel(`/api/export/inventory${qs}`, {}, "inventory_report.xlsx");
+      const f = getInventoryExportFilters();
+      const qs = buildQuery(f);
+      const fallbackName = f.as_of_date
+        ? `inventory_report_as_of_${f.as_of_date.replace(/\//g, "")}.xlsx`
+        : "inventory_report.xlsx";
+      await downloadExcel(`/api/export/inventory${qs}`, {}, fallbackName);
       toast("فایل اکسل موجودی دریافت شد.", "success");
     } catch (err) {
       toast(err.message, "error");
@@ -259,9 +315,10 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("ex-inv-reset-btn").addEventListener("click", () => {
     [
-      "ex-search", "ex-item-code", "ex-location", "ex-min-qty", "ex-max-qty", "ex-below",
+      "ex-as-of-date", "ex-search", "ex-item-code", "ex-location", "ex-min-qty", "ex-max-qty", "ex-below",
     ].forEach((id) => { document.getElementById(id).value = ""; });
     document.getElementById("ex-item-type").value = "";
+    document.getElementById("ex-in-stock-only").checked = false;
     document.getElementById("ex-zero").checked = false;
     document.getElementById("ex-parent-cat").value = "";
     document.getElementById("ex-parent-cat").dispatchEvent(new Event("change"));

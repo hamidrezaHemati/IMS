@@ -47,13 +47,22 @@ textarea {
   font-family: var(--font-mono);
   font-size: 0.9em;
   direction: ltr;
-  unicode-bidi: embed;
+  unicode-bidi: isolate;
   display: inline-block;
 }
 
 .ltr {
   direction: ltr;
-  unicode-bidi: embed;
+  unicode-bidi: isolate;
+}
+
+.bidi-ltr {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.bidi-nowrap {
+  white-space: nowrap;
 }
 
 .text-muted {

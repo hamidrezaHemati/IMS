@@ -29,6 +29,8 @@ _UNIQUE_CONSTRAINT_MESSAGES = {
     "app_user_user_name_key": "This username is already taken.",
     "item_item_code_key": "An item with this item code already exists.",
     "inventory_item_id_key": "An inventory record already exists for this item.",
+    "assembled_item_unit_serial_number_key": "An assembled unit with this serial number already exists.",
+    "uq_aic_pair": "Duplicate component in the same assembly is not allowed.",
 }
 
 _FK_CONSTRAINT_MESSAGES = {
@@ -39,6 +41,8 @@ _FK_CONSTRAINT_MESSAGES = {
     "fk_inventory_item": "Inventory record references this item.",
     "fk_user_role": "Cannot delete this role because users are assigned to it.",
     "fk_ura_role": "Cannot delete this role because user role assignments reference it.",
+    "fk_aic_component_item": "This item cannot be deleted because it is used as a component in an assembly.",
+    "fk_aiu_assembled_item": "Cannot remove or change this assembly type because serialized units have already been built.",
 }
 
 _CHECK_CONSTRAINT_MESSAGES = {
@@ -62,10 +66,20 @@ _CHECK_CONSTRAINT_MESSAGES = {
     "chk_o_ring_inner_diameter": "O-Ring inner diameter (mm) must be greater than zero.",
     "chk_o_ring_outer_gt_inner": "O-Ring outer diameter must be strictly greater than inner diameter.",
     "chk_o_ring_material": "O-Ring material must be NBR, VITON, or SILICONE.",
+    "chk_custom_part_name": "Custom part name is required.",
+    "chk_assembled_item_name": "Assembly name is required.",
+    "chk_aic_quantity": "Component quantity in an assembly must be a positive integer.",
+    "chk_aic_no_self_reference": "An assembly cannot include itself as a component.",
+    "chk_aiu_serial_nonempty": "Serial number is required for an assembled item unit.",
+    "chk_aiu_status": "Invalid assembled unit status.",
+    "chk_aiu_unit_cost": "Assembled unit cost cannot be negative.",
     "chk_inventory_quantity": "Inventory quantity cannot be negative.",
     "chk_transaction_quantity": "Transaction quantity must be a positive integer.",
     "chk_transaction_type": "Unsupported transaction type.",
     "chk_transaction_price_nonnegative": "Price cannot be negative.",
+    "chk_transaction_snapshot_nonnegative": "Cost snapshot cannot be negative.",
+    "chk_transaction_wac_after_nonnegative": "Post-transaction weighted average cost cannot be negative.",
+    "chk_transaction_lpc_after_nonnegative": "Post-transaction last purchase cost cannot be negative.",
     "chk_transaction_price_by_type": "Price is required for PURCHASE_IN and must be omitted for outgoing transactions.",
 }
 

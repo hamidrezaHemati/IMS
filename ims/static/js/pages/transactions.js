@@ -1,18 +1,19 @@
 import { apiFetch, buildQuery, downloadExcel } from "../api.js";
-import { itemTypeBadge } from "../spec_ui.js";
+import { formatSpecTextHtml, itemSubcategoryBadge } from "../spec_ui.js";
 import {
   escapeHtml,
   fmtDate,
   fmtPriceHtml,
   fmtPriceInline,
   fmtQty,
+  fmtSignedTxQtyHtml,
   openItemDetailModal,
   toast,
   txTypeBadge,
 } from "../ui.js";
 
 const TX_PAGE_SIZE = 30;
-const DEFAULT_TX_TYPE_FILTER = "PURCHASE_IN,OUT,ADJUSTMENT_IN,ADJUSTMENT_OUT";
+const DEFAULT_TX_TYPE_FILTER = "PURCHASE_IN,OUT,ADJUSTMENT_IN,ADJUSTMENT_OUT,SCRAP_OUT,ASSEMBLY_IN,ASSEMBLY_OUT";
 
 let txPage = 1;
 let txTotalPages = 1;
@@ -39,9 +40,11 @@ function renderTxDesktopRow(t) {
       <td class="text-muted ltr">${escapeHtml(fmtDate(t.created_at_jalali || t.created_at))}</td>
       <td>${txTypeBadge(t.transaction_type)}</td>
       <td class="mono"><strong>${escapeHtml(t.item_code)}</strong></td>
-      <td>${t.item_type ? `${itemTypeBadge(t.item_type, t.item_type_label_fa)} ` : ""}${escapeHtml(t.spec_summary || t.display_name || "—")}</td>
+      <td>${escapeHtml(t.category_name || "—")}</td>
+      <td>${itemSubcategoryBadge(t.subcategory_name, t.item_type)}</td>
+      <td>${formatSpecTextHtml(t.spec_summary || t.display_name)}</td>
       <td>${escapeHtml(t.user_name)}</td>
-      <td class="text-right num"><strong>${fmtQty(t.quantity)}</strong></td>
+      <td class="text-right num">${fmtSignedTxQtyHtml(t.quantity, t.transaction_type)}</td>
       <td class="text-right num ltr">${fmtQty(t.stock_before)} → <strong>${fmtQty(t.stock_after)}</strong></td>
       <td class="text-right num">${fmtPriceHtml(t.price, "—")}</td>
       <td class="text-right num">${fmtPriceHtml(t.unit_cost_snapshot, "نامشخص")}</td>
@@ -57,13 +60,14 @@ function renderTxMobileCard(t) {
         <div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             ${txTypeBadge(t.transaction_type)}
-            ${t.item_type ? itemTypeBadge(t.item_type, t.item_type_label_fa) : ""}
+            ${itemSubcategoryBadge(t.subcategory_name, t.item_type)}
             <strong class="mono">${escapeHtml(t.item_code)}</strong>
           </div>
-          <div style="font-size:0.84rem;margin-top:2px;">${escapeHtml(t.spec_summary || t.display_name || "—")}</div>
+          <div class="text-muted" style="font-size:0.78rem;margin-top:2px;">دسته‌بندی: ${escapeHtml(t.category_name || "—")} • نوع: ${escapeHtml(t.subcategory_name || "—")}</div>
+          <div style="font-size:0.84rem;margin-top:2px;">${formatSpecTextHtml(t.spec_summary || t.display_name)}</div>
         </div>
         <div class="text-right num">
-          <strong>${fmtQty(t.quantity)}</strong>
+          <div>${fmtSignedTxQtyHtml(t.quantity, t.transaction_type)}</div>
           <div class="text-muted ltr" style="font-size:0.78rem;">${fmtQty(t.stock_before)} → ${fmtQty(t.stock_after)}</div>
         </div>
       </div>
@@ -113,7 +117,7 @@ async function loadTransactions(reset = true) {
     txLoaded = 0;
     if (desktopScroll) desktopScroll.scrollTop = 0;
     if (mobile) mobile.scrollTop = 0;
-    tbody.innerHTML = `<tr><td colspan="11" class="empty-state">در حال بارگذاری...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="13" class="empty-state">در حال بارگذاری...</td></tr>`;
     mobile.innerHTML = "";
   } else {
     txPage += 1;
@@ -131,7 +135,7 @@ async function loadTransactions(reset = true) {
 
     if (reset) {
       if (!rows.length) {
-        tbody.innerHTML = `<tr><td colspan="11" class="empty-state">تراکنشی مطابق فیلترهای انتخابی یافت نشد.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="13" class="empty-state">تراکنشی مطابق فیلترهای انتخابی یافت نشد.</td></tr>`;
         mobile.innerHTML = `<div class="empty-state">تراکنشی یافت نشد.</div>`;
       } else {
         tbody.innerHTML = rows.map(renderTxDesktopRow).join("");

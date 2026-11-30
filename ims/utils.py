@@ -120,7 +120,7 @@ def parse_positive_int(value, field_name: str = "quantity") -> int:
             raise AppError(f"{field_name} must be a whole positive integer.")
         parsed = int(value)
     else:
-        text = str(value).strip()
+        text = str(value).translate(_MM_DIGITS).strip()
         if not text:
             raise AppError(f"{field_name} must be a positive integer.")
         try:
@@ -148,7 +148,7 @@ def parse_nonnegative_int(value, field_name: str = "quantity") -> int:
             raise AppError(f"{field_name} must be a whole integer.")
         parsed = int(value)
     else:
-        text = str(value).strip()
+        text = str(value).translate(_MM_DIGITS).strip()
         if not text:
             raise AppError(f"{field_name} must be a non-negative integer.")
         try:

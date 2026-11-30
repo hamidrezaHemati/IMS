@@ -13,24 +13,27 @@ from ims.services.item_service import (
     ITEM_SPECS_SELECT_SQL,
     hydrate_spec_fields,
 )
-from ims.utils import clean_text, parse_positive_int, resolve_uploaded_xlsx
+from ims.utils import clean_text, normalize_persian_text, parse_positive_int, resolve_uploaded_xlsx
 
 
 BOM_FIELD_ALIASES = {
-    "item_code": ("item_code", "item code", "code", "part_number", "part number", "sku"),
-    "quantity": ("quantity", "qty", "required_qty", "required qty", "req_qty", "count", "amount"),
-    "item_name": ("item_name", "item name", "name", "model", "part", "component", "description"),
+    "item_code": ("item_code", "item code", "code", "part_number", "part number", "sku", "کد قطعه", "کد", "کد کالا", "پارت نامبر"),
+    "quantity": ("quantity", "qty", "required_qty", "required qty", "req_qty", "count", "amount", "تعداد", "مقدار", "تعداد مورد نیاز"),
+    "item_name": ("item_name", "item name", "name", "model", "part", "component", "description", "نام", "نام قطعه", "شرح"),
 }
 
 
 def _suggest_bom_mapping(headers: list[str]) -> dict[str, str | None]:
-    normalized = {h.strip().lower(): h for h in headers}
+    normalized = {
+        (normalize_persian_text(h) or h).strip().lower(): h for h in headers
+    }
     mapping: dict[str, str | None] = {}
     for target, aliases in BOM_FIELD_ALIASES.items():
         matched = None
         for alias in aliases:
-            if alias in normalized:
-                matched = normalized[alias]
+            norm_alias = (normalize_persian_text(alias) or alias).strip().lower()
+            if norm_alias in normalized:
+                matched = normalized[norm_alias]
                 break
         mapping[target] = matched
     return mapping
@@ -397,14 +400,8 @@ def _auto_fit_columns(ws) -> None:
         ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 42)
 
 
-def _to_toman(val) -> float | None:
-    if val is None:
-        return None
-    return float(Decimal(str(val)) / Decimal("10"))
-
-
 def export_bom_report_xlsx(analysis: dict) -> bytes:
-    """Generate a multi-sheet BOM Cost & Availability Excel report (Rial and Toman)."""
+    """Generate a multi-sheet BOM Cost & Availability Excel report (Rial)."""
     wb = Workbook()
 
     # Sheet 1: BOM Cost Calculation
@@ -415,13 +412,9 @@ def export_bom_report_xlsx(analysis: dict) -> bytes:
         "Item Name / Model",
         "Required Qty",
         "Weighted Avg Unit Cost (Rial)",
-        "Weighted Avg Unit Cost (Toman)",
         "Weighted Avg Line Total (Rial)",
-        "Weighted Avg Line Total (Toman)",
         "Last Purchase Unit Cost (Rial)",
-        "Last Purchase Unit Cost (Toman)",
         "Last Purchase Line Total (Rial)",
-        "Last Purchase Line Total (Toman)",
         "Cost Status",
     ]
     ws_cost.append(cost_headers)
@@ -445,34 +438,21 @@ def export_bom_report_xlsx(analysis: dict) -> bytes:
             row["item_name"],
             row["required_qty"],
             float(row["weighted_avg_cost"]) if row["weighted_avg_cost"] is not None else "Unavailable",
-            _to_toman(row["weighted_avg_cost"]) if row["weighted_avg_cost"] is not None else "Unavailable",
             float(row["wac_line_total"]) if row["wac_line_total"] is not None else "Unavailable",
-            _to_toman(row["wac_line_total"]) if row["wac_line_total"] is not None else "Unavailable",
             float(row["last_purchase_cost"]) if row["last_purchase_cost"] is not None else "Unavailable",
-            _to_toman(row["last_purchase_cost"]) if row["last_purchase_cost"] is not None else "Unavailable",
             float(row["lpc_line_total"]) if row["lpc_line_total"] is not None else "Unavailable",
-            _to_toman(row["lpc_line_total"]) if row["lpc_line_total"] is not None else "Unavailable",
             status_note,
         ])
 
     cs = analysis["cost_summary"]
     ws_cost.append([])
-    wac_toman_total = Decimal(str(cs["wac_total"])) / Decimal("10") if cs["wac_total"] is not None else None
-    wac_toman_known = Decimal(str(cs["wac_known_subtotal"])) / Decimal("10")
-    lpc_toman_total = Decimal(str(cs["lpc_total"])) / Decimal("10") if cs["lpc_total"] is not None else None
-    lpc_toman_known = Decimal(str(cs["lpc_known_subtotal"])) / Decimal("10")
     ws_cost.append([
         "TOTAL (Weighted Average Cost)",
         "",
         "",
         "",
-        "",
         float(cs["wac_total"]) if cs["wac_complete"] and cs["wac_total"] is not None
         else f"INCOMPLETE (known subtotal: {cs['wac_known_subtotal']} Rial, missing: {cs['wac_missing_count']})",
-        float(wac_toman_total) if cs["wac_complete"] and wac_toman_total is not None
-        else f"INCOMPLETE (known subtotal: {float(wac_toman_known)} Toman, missing: {cs['wac_missing_count']})",
-        "",
-        "",
         "",
         "",
         "Complete" if cs["wac_complete"] else "Incomplete",
@@ -484,13 +464,8 @@ def export_bom_report_xlsx(analysis: dict) -> bytes:
         "",
         "",
         "",
-        "",
-        "",
-        "",
         float(cs["lpc_total"]) if cs["lpc_complete"] and cs["lpc_total"] is not None
         else f"INCOMPLETE (known subtotal: {cs['lpc_known_subtotal']} Rial, missing: {cs['lpc_missing_count']})",
-        float(lpc_toman_total) if cs["lpc_complete"] and lpc_toman_total is not None
-        else f"INCOMPLETE (known subtotal: {float(lpc_toman_known)} Toman, missing: {cs['lpc_missing_count']})",
         "Complete" if cs["lpc_complete"] else "Incomplete",
     ])
     _auto_fit_columns(ws_cost)

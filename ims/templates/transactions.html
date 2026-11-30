@@ -43,13 +43,16 @@
         <div class="field">
           <label for="h-type">نوع تراکنش</label>
           <select id="h-type" class="select">
-            <option value="PURCHASE_IN,OUT,ADJUSTMENT_IN,ADJUSTMENT_OUT" selected>همه انواع به جز موجودی اولیه</option>
+            <option value="PURCHASE_IN,OUT,ADJUSTMENT_IN,ADJUSTMENT_OUT,SCRAP_OUT,ASSEMBLY_IN,ASSEMBLY_OUT" selected>همه انواع به جز موجودی اولیه</option>
             <option value="">همه انواع (شامل موجودی اولیه)</option>
-            <option value="OPENING">موجودی اولیه (OPENING)</option>
-            <option value="PURCHASE_IN">خرید و ورود (PURCHASE_IN)</option>
-            <option value="OUT">خروج کالا (OUT)</option>
-            <option value="ADJUSTMENT_IN">تعدیل افزایشی (ADJUSTMENT_IN)</option>
-            <option value="ADJUSTMENT_OUT">تعدیل کاهشی (ADJUSTMENT_OUT)</option>
+            <option value="OPENING">موجودی اولیه</option>
+            <option value="PURCHASE_IN">خرید (ورود)</option>
+            <option value="OUT">خروج کالا</option>
+            <option value="SCRAP_OUT">خروج ضایعات</option>
+            <option value="ASSEMBLY_IN">تولید اسمبلی</option>
+            <option value="ASSEMBLY_OUT">مصرف در اسمبلی</option>
+            <option value="ADJUSTMENT_IN">تعدیل افزایشی</option>
+            <option value="ADJUSTMENT_OUT">تعدیل کاهشی</option>
           </select>
         </div>
         <div class="field">
@@ -92,7 +95,9 @@
           <th>تاریخ و زمان</th>
           <th>نوع تراکنش</th>
           <th>کد قطعه</th>
-          <th>نوع و مشخصات</th>
+          <th>دسته‌بندی</th>
+          <th>نوع</th>
+          <th>مشخصات فنی</th>
           <th>کاربر</th>
           <th class="text-right">تعداد</th>
           <th class="text-right">تغییر موجودی</th>
@@ -103,7 +108,7 @@
         </tr>
       </thead>
       <tbody id="h-tbody">
-        <tr><td colspan="11" class="empty-state">در حال بارگذاری تراکنش‌ها...</td></tr>
+        <tr><td colspan="13" class="empty-state">در حال بارگذاری تراکنش‌ها...</td></tr>
       </tbody>
     </table>
   </div>

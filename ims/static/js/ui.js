@@ -1,6 +1,6 @@
 import { apiFetch } from "./api.js";
 import { formatJalaliDateTime } from "./jalali_datepicker.js";
-import { getSpecSchema, itemTypeBadge, renderSpecDetailCards } from "./spec_ui.js";
+import { formatSpecTextHtml, getSpecSchema, itemSubcategoryBadge, renderSpecDetailCards } from "./spec_ui.js";
 
 export function escapeHtml(str) {
   if (str === null || str === undefined) return "";
@@ -45,7 +45,7 @@ export function translateServerError(msg) {
     return "دسته‌بندی با این نام در همین سطح از قبل وجود دارد.";
   }
   if (/Unit price is required for PURCHASE_IN/i.test(text)) {
-    return "وارد کردن قیمت واحد برای تراکنش خرید (PURCHASE_IN) الزامی است.";
+    return "وارد کردن قیمت واحد برای تراکنش خرید (ورود) الزامی است.";
   }
   if (/Price must not be specified for OUT/i.test(text)) {
     return "برای تراکنش‌های خروج نباید قیمت وارد شود؛ هزینه از قیمت میانگین محاسبه می‌شود.";
@@ -78,7 +78,37 @@ export function translateServerError(msg) {
     return "این زیردسته به نوع قطعه دیگری اختصاص داده شده است.";
   }
   if (/valid leaf component category/i.test(text)) {
-    return "قطعه باید در یکی از زیردسته‌های معتبر (الکترونیک یا مکانیک) ثبت شود.";
+    return "قطعه باید در یکی از زیردسته‌های معتبر ثبت شود.";
+  }
+  if (/Serial number already exists/i.test(text) || /assembled unit with this serial number already exists/i.test(text)) {
+    return "شماره سریال واردشده قبلاً در سیستم ثبت شده است.";
+  }
+  if (/Duplicate serial_number/i.test(text)) {
+    return "در فهرست شماره‌های سریال، مقدار تکراری وجود دارد.";
+  }
+  if (/component relationship would create a cycle/i.test(text) || /cannot include itself as a component/i.test(text)) {
+    return "ساختار زیرقطعات نامعتبر است: امکان ایجاد حلقه (وابستگی چرخشی) یا ارجاع به خود وجود ندارد.";
+  }
+  if (/used as a component in an assembly/i.test(text)) {
+    return "این قطعه به عنوان زیرقطعه در یک یا چند اسمبلی تعریف شده و قابل حذف نیست.";
+  }
+  if (/serialized units have already been built/i.test(text)) {
+    return "به دلیل ثبت واحدهای سریال‌دار برای این اسمبلی، حذف یا تغییر نوع آن مجاز نیست.";
+  }
+  if (/At least one component item is required/i.test(text)) {
+    return "برای قطعه اسمبل‌شده، تعریف حداقل یک زیرقطعه الزامی است.";
+  }
+  if (/Invalid file extension/i.test(text)) {
+    return "فرمت فایل انتخاب‌شده مجاز نیست.";
+  }
+  if (/Uploaded file is empty/i.test(text)) {
+    return "فایل انتخاب‌شده خالی است.";
+  }
+  if (/At least one unique serial_number is required/i.test(text)) {
+    return "وارد کردن حداقل یک شماره سریال یکتا الزامی است.";
+  }
+  if (/Excel file must contain Item Code and Quantity columns/i.test(text) || /Column mapping must identify both Item Code and Quantity/i.test(text)) {
+    return "فایل اکسل باید شامل ستون‌های کد قطعه (item_code) و تعداد (quantity) باشد.";
   }
   return text;
 }
@@ -166,9 +196,41 @@ export const TX_TYPE_LABELS = {
   OPENING: "موجودی اولیه",
   PURCHASE_IN: "خرید (ورود)",
   OUT: "خروج کالا",
+  SCRAP_OUT: "خروج ضایعات",
   ADJUSTMENT_IN: "تعدیل افزایشی",
   ADJUSTMENT_OUT: "تعدیل کاهشی",
+  ASSEMBLY_IN: "تولید اسمبلی",
+  ASSEMBLY_OUT: "مصرف در اسمبلی",
 };
+
+export const OUTGOING_TX_TYPES = new Set([
+  "OUT",
+  "SCRAP_OUT",
+  "ADJUSTMENT_OUT",
+  "ASSEMBLY_OUT",
+]);
+
+export function isOutgoingTxType(txType) {
+  return OUTGOING_TX_TYPES.has(String(txType || "").trim().toUpperCase());
+}
+
+export function fmtSignedTxQty(val, txType) {
+  if (val === null || val === undefined) return "—";
+  const absVal = Math.abs(Number(val));
+  if (Number.isNaN(absVal)) return "—";
+  const sign = isOutgoingTxType(txType) ? "-" : "+";
+  return `${sign}${absVal.toLocaleString("en-US")}`;
+}
+
+export function fmtSignedTxQtyHtml(val, txType) {
+  if (val === null || val === undefined) return "—";
+  const absVal = Math.abs(Number(val));
+  if (Number.isNaN(absVal)) return "—";
+  const outgoing = isOutgoingTxType(txType);
+  const sign = outgoing ? "-" : "+";
+  const cls = outgoing ? "text-danger" : "text-success";
+  return `<bdi dir="ltr" class="bidi-ltr bidi-nowrap num ${cls}"><strong>${sign}${absVal.toLocaleString("en-US")}</strong></bdi>`;
+}
 
 export function txTypeLabel(txType) {
   return TX_TYPE_LABELS[txType] || txType;
@@ -179,7 +241,10 @@ export function txTypeBadge(txType) {
     OPENING: "badge-info",
     PURCHASE_IN: "badge-success",
     ADJUSTMENT_IN: "badge-success",
+    ASSEMBLY_IN: "badge-success",
     OUT: "badge-warning",
+    ASSEMBLY_OUT: "badge-warning",
+    SCRAP_OUT: "badge-danger",
     ADJUSTMENT_OUT: "badge-danger",
   };
   const cls = map[txType] || "badge-neutral";
@@ -315,9 +380,9 @@ export async function openItemDetailModal(itemId) {
     const item = data.item;
     const headerTitle = modal.querySelector(".modal-header .card-title");
     if (headerTitle) {
-      headerTitle.textContent = item.display_name && item.display_name !== item.item_code
-        ? `${item.item_code} — ${item.display_name}`
-        : item.item_code;
+      headerTitle.innerHTML = item.display_name && item.display_name !== item.item_code
+        ? `<span class="mono">${escapeHtml(item.item_code)}</span> — ${formatSpecTextHtml(item.display_name)}`
+        : `<span class="mono">${escapeHtml(item.item_code)}</span>`;
     }
 
     const txRows = (item.transactions || [])
@@ -326,7 +391,7 @@ export async function openItemDetailModal(itemId) {
       <tr>
         <td class="text-muted ltr">${escapeHtml(fmtDate(t.created_at_jalali || t.created_at))}</td>
         <td>${txTypeBadge(t.transaction_type)}</td>
-        <td class="text-right num"><strong>${fmtQty(t.quantity)}</strong></td>
+        <td class="text-right num">${fmtSignedTxQtyHtml(t.quantity, t.transaction_type)}</td>
         <td class="text-right num ltr">${fmtQty(t.stock_before)} → <strong>${fmtQty(t.stock_after)}</strong></td>
         <td class="text-right num">${fmtPriceHtml(t.price, "—")}</td>
         <td class="text-right num">${fmtPriceHtml(t.unit_cost_snapshot, "نامشخص")}</td>
@@ -339,12 +404,137 @@ export async function openItemDetailModal(itemId) {
       .join("");
 
     const specCardsHtml = renderSpecDetailCards(item);
+    let customFilesSectionHtml = "";
+    if (item.item_type === "custom_part") {
+      const specs = item.specs || {};
+      customFilesSectionHtml = `
+        <div class="alert" style="margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <strong>فایل‌های طراحی مهندسی:</strong>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            ${
+              specs.has_pdf
+                ? `<a class="btn btn-sm btn-primary" target="_blank" href="/api/items/${item.id}/files/pdf">مشاهده PDF</a>
+                   <a class="btn btn-sm" href="/api/items/${item.id}/files/pdf?download=1">دانلود PDF (${escapeHtml(specs.pdf_original_name || "drawing.pdf")})</a>`
+                : `<span class="badge badge-neutral">بدون PDF</span>`
+            }
+            ${
+              specs.has_step
+                ? `<a class="btn btn-sm btn-accent" href="/api/items/${item.id}/files/step">دانلود فایل STEP (${escapeHtml(specs.step_original_name || "model.step")})</a>`
+                : `<span class="badge badge-neutral">بدون STEP</span>`
+            }
+          </div>
+        </div>`;
+    }
+
+    let assemblySectionHtml = "";
+    if (item.item_type === "assembled_item") {
+      const comps = item.components || [];
+      const units = item.units || [];
+      const est = item.assembly_cost_estimate || {};
+
+      const compRowsHtml = comps.length
+        ? comps
+            .map(
+              (c) => `
+            <tr class="clickable" data-detail-item-id="${c.component_item_id}">
+              <td class="mono"><strong>${escapeHtml(c.item_code)}</strong></td>
+              <td>${formatSpecTextHtml(c.display_name || c.spec_summary)}</td>
+              <td class="text-right num"><strong>${fmtQty(c.required_quantity)}</strong></td>
+              <td class="text-right">${stockBadge(c.available_quantity)}</td>
+              <td class="text-right num">${fmtPriceHtml(c.weighted_avg_cost, "نامشخص")}</td>
+              <td class="text-right num">${fmtPriceHtml(c.line_wac_cost, "نامشخص")}</td>
+            </tr>`
+            )
+            .join("")
+        : `<tr><td colspan="6" class="empty-state">زیرقطعه‌ای برای این اسمبلی تعریف نشده است.</td></tr>`;
+
+      const unitStatusBadge = (st) => {
+        if (st === "IN_STOCK") return `<span class="badge badge-success">موجود در انبار</span>`;
+        if (st === "SCRAPPED") return `<span class="badge badge-danger">ضایعات</span>`;
+        return `<span class="badge badge-warning">خارج‌شده</span>`;
+      };
+
+      const unitRowsHtml = units.length
+        ? units
+            .map(
+              (u) => `
+            <tr>
+              <td class="mono ltr"><strong>${escapeHtml(u.serial_number)}</strong></td>
+              <td>${unitStatusBadge(u.status)}</td>
+              <td class="text-right num">${fmtPriceHtml(u.unit_cost, "نامشخص")}</td>
+              <td class="text-muted ltr">${escapeHtml(fmtDate(u.created_at_jalali || u.created_at))}</td>
+              <td class="text-secondary">${escapeHtml(u.notes || "—")}</td>
+              <td class="text-right" style="white-space:nowrap;">
+                ${
+                  u.status === "IN_STOCK"
+                    ? `<button type="button" class="btn btn-sm" data-unit-tx="OUT" data-unit-serial="${escapeHtml(u.serial_number)}">خروج</button>
+                       <button type="button" class="btn btn-sm" data-unit-tx="SCRAP_OUT" data-unit-serial="${escapeHtml(u.serial_number)}">ضایعات</button>`
+                    : `<span class="text-muted">—</span>`
+                }
+              </td>
+            </tr>`
+            )
+            .join("")
+        : `<tr><td colspan="6" class="empty-state">هنوز هیچ واحد سریال‌داری برای این اسمبلی ساخته نشده است.</td></tr>`;
+
+      assemblySectionHtml = `
+        <div style="margin-bottom:18px;padding:12px;border:1px solid var(--border-color);border-radius:var(--radius-sm);background:var(--bg-subtle);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+            <div>
+              <h4 style="font-size:0.95rem;margin:0;">ساختار زیرقطعات اسمبلی (BOM) و واحدهای سریال‌دار</h4>
+              <div class="text-secondary" style="font-size:0.82rem;margin-top:2px;">
+                بهای برآوردی هر واحد: <strong>${escapeHtml(fmtPriceInline(est.unit_cost, "نامشخص"))}</strong>
+                • حداکثر قابل ساخت با موجودی فعلی: <strong class="num">${fmtQty(est.max_buildable_units || 0)}</strong>
+              </div>
+            </div>
+            <button type="button" id="detail-build-asm-btn" class="btn btn-sm btn-primary" ${
+              !comps.length ? "disabled" : ""
+            }>+ ثبت ساخت اسمبلی (واحد سریال‌دار)</button>
+          </div>
+          <div class="table-wrap" style="background:var(--brand-white);border:1px solid var(--border-color);border-radius:var(--radius-sm);margin-bottom:12px;">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>کد زیرقطعه</th>
+                  <th>نام / مشخصات</th>
+                  <th class="text-right">تعداد در واحد</th>
+                  <th class="text-right">موجودی فعلی</th>
+                  <th class="text-right">قیمت میانگین</th>
+                  <th class="text-right">جمع هزینه</th>
+                </tr>
+              </thead>
+              <tbody>${compRowsHtml}</tbody>
+            </table>
+          </div>
+          <div style="font-weight:700;font-size:0.86rem;margin-bottom:6px;">واحدهای سریال‌دار ثبت‌شده (${fmtQty(units.length)})</div>
+          <div class="table-wrap" style="background:var(--brand-white);border:1px solid var(--border-color);border-radius:var(--radius-sm);max-height:220px;overflow-y:auto;">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>شماره سریال</th>
+                  <th>وضعیت</th>
+                  <th class="text-right">قیمت تمام‌شده</th>
+                  <th>تاریخ ساخت</th>
+                  <th>یادداشت</th>
+                  <th class="text-right">عملیات</th>
+                </tr>
+              </thead>
+              <tbody>${unitRowsHtml}</tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
     const body = modal.querySelector(".modal-body");
     body.innerHTML = `
       <div class="spec-grid" style="margin-bottom: 16px;">
         <div class="spec-item">
-          <div class="spec-label">نوع قطعه</div>
-          <div class="spec-val">${itemTypeBadge(item.item_type, item.item_type_label_fa)}</div>
+          <div class="spec-label">دسته‌بندی</div>
+          <div class="spec-val">${escapeHtml(item.category_name || "—")}</div>
+        </div>
+        <div class="spec-item">
+          <div class="spec-label">نوع</div>
+          <div class="spec-val">${itemSubcategoryBadge(item.subcategory_name, item.item_type)}</div>
         </div>
         <div class="spec-item">
           <div class="spec-label">موجودی فعلی</div>
@@ -363,15 +553,14 @@ export async function openItemDetailModal(itemId) {
           <div class="spec-val num">${fmtPriceHtml(item.total_wac_value, "نامشخص")}</div>
         </div>
         <div class="spec-item">
-          <div class="spec-label">دسته‌بندی</div>
-          <div class="spec-val">${escapeHtml(item.category_path)}</div>
-        </div>
-        <div class="spec-item">
           <div class="spec-label">محل نگهداری</div>
           <div class="spec-val">${escapeHtml(item.location)}</div>
         </div>
         ${specCardsHtml}
       </div>
+
+      ${customFilesSectionHtml}
+      ${assemblySectionHtml}
 
       ${
         item.description
@@ -410,6 +599,48 @@ export async function openItemDetailModal(itemId) {
           : `<div class="empty-state">هنوز هیچ تراکنشی برای این قطعه ثبت نشده است.</div>`
       }
     `;
+
+    const buildBtn = body.querySelector("#detail-build-asm-btn");
+    if (buildBtn) {
+      buildBtn.addEventListener("click", async () => {
+        const { openBuildAssemblyModal } = await import("./modals.js");
+        await openBuildAssemblyModal({
+          item,
+          onBuilt: () => openItemDetailModal(item.id),
+        });
+      });
+    }
+
+    body.querySelectorAll("[data-detail-item-id]").forEach((row) => {
+      row.addEventListener("click", () => openItemDetailModal(Number(row.dataset.detailItemId)));
+    });
+
+    body.querySelectorAll("[data-unit-tx]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const txType = btn.dataset.unitTx;
+        const serial = btn.dataset.unitSerial;
+        const label = txType === "SCRAP_OUT" ? "ضایعات" : "خروج از انبار";
+        if (!confirm(`آیا وضعیت واحد با شماره سریال "${serial}" به عنوان «${label}» ثبت و از موجودی کسر شود؟`)) {
+          return;
+        }
+        try {
+          await apiFetch("/api/transactions", {
+            method: "POST",
+            body: {
+              item_id: item.id,
+              transaction_type: txType,
+              quantity: 1,
+              serial_numbers: [serial],
+            },
+          });
+          toast(`واحد ${serial} با تراکنش ${txTypeLabel(txType)} ثبت شد.`, "success");
+          window.dispatchEvent(new CustomEvent("ims:inventory-changed"));
+          await openItemDetailModal(item.id);
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+    });
   } catch (err) {
     const body = modal.querySelector(".modal-body");
     if (body) {

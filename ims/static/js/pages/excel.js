@@ -1,5 +1,5 @@
 import { apiFetch } from "../api.js";
-import { getSpecSchema, itemTypeBadge } from "../spec_ui.js";
+import { formatSpecTextHtml, getSpecSchema, itemTypeBadge } from "../spec_ui.js";
 import { escapeHtml, fmtPriceHtml, fmtQty, toast, translateServerError } from "../ui.js";
 
 const STATUS_FA = {
@@ -14,7 +14,7 @@ const STATUS_FA = {
 };
 
 const POLICY_EXPLANATION_FA = {
-  skip: "سیاست امن پیش‌فرض: فقط کدهای قطعه جدید با مشخصات نوع انتخاب‌شده ایجاد می‌شوند و موجودی اولیه آن‌ها از طریق تراکنش OPENING ثبت می‌گردد. اقلامی که از قبل در سیستم وجود دارند نادیده گرفته می‌شوند.",
+  skip: "سیاست امن پیش‌فرض: فقط کدهای قطعه جدید با مشخصات نوع انتخاب‌شده ایجاد می‌شوند و موجودی اولیه آن‌ها از طریق تراکنش موجودی اولیه ثبت می‌گردد. اقلامی که از قبل در سیستم وجود دارند نادیده گرفته می‌شوند.",
   update_metadata: "اقلام جدید ایجاد شده و موجودی اولیه آن‌ها ثبت می‌شود. برای کدهای موجود هم‌نوع در سیستم، فقط مشخصات فنی به‌روزرسانی می‌شود و موجودی، قیمت‌ها و تاریخچه تراکنش‌ها تغییر نمی‌کنند.",
 };
 
@@ -35,7 +35,7 @@ function translateImportMessage(msg) {
   if (/Missing location/i.test(text)) return "محل نگهداری وارد نشده است.";
   if (/Duplicate item_code/i.test(text)) return "کد قطعه در فایل اکسل تکراری است.";
   if (/Quantity is 0:/i.test(text)) {
-    return "مقدار صفر است: قطعه با موجودی ۰ ایجاد می‌شود و تراکنش OPENING ثبت نخواهد شد.";
+    return "مقدار صفر است: قطعه با موجودی ۰ ایجاد می‌شود و تراکنش موجودی اولیه ثبت نخواهد شد.";
   }
   if (/Price will not apply because quantity is 0/i.test(text)) {
     return "به دلیل صفر بودن تعداد، قیمت اعمال نمی‌شود.";
@@ -60,6 +60,7 @@ function translateImportMessage(msg) {
   }
   if (/quantity must be/i.test(text)) return "مقدار تعداد باید یک عدد صحیح نامنفی باشد.";
   if (/price must be/i.test(text)) return "قیمت باید یک عدد معتبر و نامنفی باشد.";
+  if (/Referenced component item_code/i.test(text)) return "یک یا چند کد زیرقطعه معرفی‌شده در سیستم یافت نشد.";
   return translateServerError(text);
 }
 
@@ -103,6 +104,10 @@ function renderImportTypeCards() {
           ? "نام دسته/زیردسته می‌تواند فارسی یا انگلیسی باشد (مثلاً مکانیک > اورینگ). سطح مقطع به صورت خودکار محاسبه می‌شود."
           : key === "electronic_item"
           ? "ستون زیردسته با نام دلخواه فارسی یا انگلیسی (مثلاً قطعات الکترونیک > مقاومت یا Electronic > Resistor) به‌صورت خودکار ایجاد می‌شود؛ سایز پکیج در ستون package_size ثبت می‌گردد."
+          : key === "custom_part"
+          ? "قطعات ساختگی با نام، متریال (متن آزاد) و دسته‌بندی دلخواه ثبت می‌شوند؛ فایل‌های PDF و STEP پس از ثبت از صفحه جزئیات یا ویرایش قطعه بارگذاری می‌شوند."
+          : key === "assembled_item"
+          ? "در ستون components می‌توانید کد و تعداد زیرقطعات را به‌صورت CODE1:2, CODE2:4 وارد کنید. ساخت واحدهای سریال‌دار با کسر خودکار زیرقطعات از صفحه موجودی انجام می‌شود."
           : "نام دسته‌بندی و زیردسته مطابق فایل اکسل (فارسی، انگلیسی یا ترکیبی؛ مثلاً مکانیک > پیچ یا Mechanical > Screw) ایجاد می‌شود. ابعاد باید عدد خالص بر حسب میلی‌متر (mm) باشند.";
 
       return `
@@ -271,7 +276,7 @@ function renderPreviewRows() {
         <td>${statusBadge(r.status)}</td>
         <td class="mono"><strong>${escapeHtml(r.item_code || "—")}</strong></td>
         <td>${escapeHtml(catText)}</td>
-        <td>${escapeHtml(r.spec_summary || "—")}</td>
+        <td>${formatSpecTextHtml(r.spec_summary)}</td>
         <td>${escapeHtml(r.location || "—")}</td>
         <td class="text-right num">${r.quantity !== null && r.quantity !== undefined ? fmtQty(r.quantity) : "—"}</td>
         <td class="text-right num">${fmtPriceHtml(r.price, "—")}</td>
@@ -289,7 +294,7 @@ function renderImportResults(res) {
   document.getElementById("imp-result-kpis").innerHTML = `
     <div class="card kpi-card"><span class="kpi-label">کل ردیف‌های اکسل</span><span class="kpi-value">${fmtQty(s.total_rows)}</span></div>
     <div class="card kpi-card"><span class="kpi-label">اقلام واردشده</span><span class="kpi-value text-success">${fmtQty(s.imported_items)}</span><span class="kpi-note">ایجاد شده: ${fmtQty(s.created_items)} • به‌روزرسانی شده: ${fmtQty(s.updated_items)}</span></div>
-    <div class="card kpi-card kpi-card-accent"><span class="kpi-label">تراکنش‌های OPENING</span><span class="kpi-value">${fmtQty(s.opening_transactions_created)}</span><span class="kpi-note">مقداردهی قیمت میانگین و آخرین خرید</span></div>
+    <div class="card kpi-card kpi-card-accent"><span class="kpi-label">تراکنش‌های موجودی اولیه</span><span class="kpi-value">${fmtQty(s.opening_transactions_created)}</span><span class="kpi-note">مقداردهی قیمت میانگین و آخرین خرید</span></div>
     <div class="card kpi-card"><span class="kpi-label">دسته‌بندی‌های ایجادشده</span><span class="kpi-value">${fmtQty(s.categories_created)} / ${fmtQty(s.subcategories_created)}</span><span class="kpi-note">دسته اصلی / زیردسته</span></div>
     <div class="card kpi-card"><span class="kpi-label">رد شده / ناموفق</span><span class="kpi-value ${s.failed_rows > 0 ? "text-danger" : ""}">${fmtQty(s.skipped_items)} / ${fmtQty(s.failed_rows)}</span><span class="kpi-note">تکراری: ${fmtQty(s.duplicate_rows)} • نامعتبر: ${fmtQty(s.invalid_or_missing_rows)}</span></div>
   `;
@@ -300,7 +305,7 @@ function renderImportResults(res) {
     <tr>
       <td class="num">${r.row_number}</td>
       <td class="mono"><strong>${escapeHtml(r.item_code || "—")}</strong></td>
-      <td>${itemTypeBadge(res.item_type, res.item_type_label_fa)} ${escapeHtml(r.spec_summary || "—")}</td>
+      <td>${itemTypeBadge(res.item_type, res.item_type_label_fa)} ${formatSpecTextHtml(r.spec_summary)}</td>
       <td>${statusBadge(r.status)}</td>
       <td class="text-right num">${r.quantity !== undefined && r.quantity !== null ? fmtQty(r.quantity) : "—"}</td>
       <td class="text-right num">${fmtPriceHtml(r.price, "—")}</td>
@@ -308,7 +313,7 @@ function renderImportResults(res) {
         r.reason
           ? translateImportMessage(r.reason)
           : r.opening_transaction_id
-          ? `تراکنش OPENING شماره ${r.opening_transaction_id}`
+          ? `تراکنش موجودی اولیه شماره ${r.opening_transaction_id}`
           : "قطعه ایجاد شد (موجودی ۰)"
       )}</td>
     </tr>`
