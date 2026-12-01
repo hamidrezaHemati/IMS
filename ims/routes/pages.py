@@ -1,9 +1,34 @@
 """HTML page routes for the Inventory Management System."""
 
-from flask import Blueprint, redirect, render_template, url_for
+from pathlib import Path
+from flask import Blueprint, current_app, make_response, redirect, render_template, send_file, url_for
 from ims.auth import admin_required, get_current_user, login_required
+from ims.branding import render_brand_css
 
 bp = Blueprint("pages", __name__)
+
+
+@bp.get("/brand/theme.css")
+def brand_theme_css():
+    css_body = render_brand_css(current_app.config.get("BRANDING") or {})
+    resp = make_response(css_body)
+    resp.headers["Content-Type"] = "text/css; charset=utf-8"
+    resp.headers["Cache-Control"] = "public, max-age=300"
+    return resp
+
+
+@bp.get("/brand/logo")
+def brand_logo():
+    brand = current_app.config.get("BRANDING") or {}
+    custom_path = brand.get("logo_path")
+    if custom_path and Path(custom_path).is_file():
+        return send_file(
+            custom_path,
+            mimetype=brand.get("logo_mimetype", "image/jpeg"),
+            max_age=3600,
+        )
+    default_logo = Path(current_app.static_folder) / "img" / "logo.jpg"
+    return send_file(default_logo, mimetype="image/jpeg", max_age=3600)
 
 
 @bp.get("/login")

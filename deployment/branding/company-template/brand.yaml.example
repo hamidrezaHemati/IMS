@@ -1,0 +1,19 @@
+# Template Branding Profile for Future Company Instances
+# Copy this folder to deployment/branding/<company_key>/, rename this file to
+# brand.yaml, place your logo file (logo.svg / logo.png / logo.jpg) in the same
+# folder, and set BRAND_PROFILE=<company_key> in deployment/instances/<company_key>.env.
+
+company_key: "example"
+company_name: "نام شرکت"
+app_title: "سامانه مدیریت انبار شرکت نمونه"
+page_title_suffix: "سامانه مدیریت انبار شرکت نمونه (IMS)"
+sidebar_subtitle: "قطعات الکترونیک و مکانیک"
+login_title: "ورود به سامانه مدیریت انبار شرکت نمونه"
+login_subtitle: "سامانه داخلی کنترل موجودی و قطعات"
+logo_alt: "لوگوی سازمان"
+logo_file: "logo.svg"
+
+# Replace with the company's primary and secondary 6-digit hex colors (#RRGGBB).
+# Hover, dark, soft background, border, ink, and focus-ring shades are derived automatically.
+primary_color: "#0EA5E9"
+secondary_color: "#F59E0B"

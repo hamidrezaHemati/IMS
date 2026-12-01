@@ -4,9 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="csrf-token" content="{{ csrf_token }}">
-  <title>ورود — سامانه مدیریت انبار</title>
-  <link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='img/logo.jpg') }}">
+  <title>ورود — {{ brand.app_title }}</title>
+  {% set brand_logo_src = url_for('pages.brand_logo') if brand.has_custom_logo else url_for('static', filename='img/logo.jpg') %}
+  <link rel="icon" type="{{ brand.logo_mimetype }}" href="{{ brand_logo_src }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
+  <link rel="stylesheet" href="{{ url_for('pages.brand_theme_css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components.css') }}">
 </head>
@@ -14,10 +16,10 @@
   <div class="login-page">
     <div class="card login-card">
       <div class="login-brand">
-        <img class="login-logo" src="{{ url_for('static', filename='img/logo.jpg') }}" alt="لوگوی سازمان">
+        <img class="login-logo" src="{{ brand_logo_src }}" alt="{{ brand.logo_alt }}">
         <div>
-          <h1 style="font-size:1.22rem;">ورود به سامانه مدیریت انبار</h1>
-          <p class="text-muted" style="font-size:0.86rem;margin-top:2px;">سامانه داخلی کنترل موجودی و قطعات</p>
+          <h1 style="font-size:1.22rem;">{{ brand.login_title }}</h1>
+          <p class="text-muted" style="font-size:0.86rem;margin-top:2px;">{{ brand.login_subtitle }}</p>
         </div>
       </div>
 
