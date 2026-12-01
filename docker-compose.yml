@@ -53,6 +53,7 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
+        BASE_IMAGE: ${IMS_BASE_IMAGE:-python:3.12-slim-bookworm}
         BRAND_PROFILE: ${BRAND_PROFILE:-afra}
         IMS_COMPANY_KEY: ${IMS_COMPANY_KEY:-}
         IMS_COMPANY_NAME: ${IMS_COMPANY_NAME:-}
@@ -60,6 +61,8 @@ services:
         IMS_BRAND_SUBTITLE: ${IMS_BRAND_SUBTITLE:-}
         IMS_BRAND_PRIMARY_COLOR: ${IMS_BRAND_PRIMARY_COLOR:-}
         IMS_BRAND_SECONDARY_COLOR: ${IMS_BRAND_SECONDARY_COLOR:-}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-}
     restart: unless-stopped
     depends_on:
       db:

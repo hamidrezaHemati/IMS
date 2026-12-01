@@ -76,12 +76,12 @@ free -h
 
 ## 3. Update Ubuntu 22.04 Packages `[ONCE PER VPS]`
 
-Update the APT package index, apply security upgrades, and install baseline tools (`ca-certificates`, `curl`, `gnupg`, `git`, `ufw`, `cron`):
+Update the APT package index, apply security upgrades, and install baseline tools (`ca-certificates`, `curl`, `gnupg`, `git`, `ufw`, `cron`). The `-o DPkg::Lock::Timeout=180` flag waits automatically if Ubuntu's first-boot `unattended-upgrades` task is temporarily holding the dpkg lock:
 
 ```bash
-sudo apt-get update
-sudo apt-get upgrade -y
-sudo apt-get install -y ca-certificates curl gnupg git ufw cron dnsutils
+sudo apt-get -o DPkg::Lock::Timeout=180 update
+sudo apt-get -o DPkg::Lock::Timeout=180 upgrade -y
+sudo apt-get -o DPkg::Lock::Timeout=180 install -y ca-certificates curl gnupg git ufw cron dnsutils
 ```
 
 If `apt-get upgrade` upgraded the Linux kernel (`/var/run/reboot-required` exists), reboot once before continuing:
@@ -94,7 +94,9 @@ if [ -f /var/run/reboot-required ]; then sudo reboot; fi
 
 ## 4. Install Docker Engine & Docker Compose Plugin `[ONCE PER VPS]`
 
-Install Docker Engine and the official Docker Compose v2 plugin from Docker's official Ubuntu 22.04 (`jammy`) APT repository:
+### Option A: Official Docker APT Repository (International Datacenters)
+
+Install Docker Engine and the official Docker Compose v2 plugin from Docker's Ubuntu 22.04 (`jammy`) APT repository:
 
 ```bash
 sudo install -m 0755 -d /etc/apt/keyrings
@@ -106,16 +108,30 @@ echo \
   $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | \
   sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
 
-sudo apt-get update
-sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo apt-get -o DPkg::Lock::Timeout=180 update
+sudo apt-get -o DPkg::Lock::Timeout=180 install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 ```
 
-Configure global Docker daemon log rotation (`/etc/docker/daemon.json`) to protect the `25 GB` disk, then enable Docker on boot:
+### Option B: Canonical Ubuntu Archive Packages (If `download.docker.com` Returns `403`)
 
+In datacenters where `download.docker.com` returns HTTP `403`, remove any failed `docker.list` entry and install Canonical's official Ubuntu 22.04 `docker.io`, `docker-compose-v2`, and `docker-buildx` packages directly from Ubuntu's `jammy-updates` mirror:
+
+```bash
+sudo rm -f /etc/apt/sources.list.d/docker.list /etc/apt/keyrings/docker.gpg
+sudo apt-get -o DPkg::Lock::Timeout=180 update
+sudo apt-get -o DPkg::Lock::Timeout=180 install -y docker.io docker-compose-v2 docker-buildx
+```
+
+### Configure Daemon Log Rotation, Layer Concurrency & Optional Mirror
+
+Configure `/etc/docker/daemon.json` with log rotation (`10m x 3` to protect the `25 GB` disk) and `"max-concurrent-downloads": 1` (low-memory friendly).
+
+**Standard international datacenter:**
 ```bash
 sudo mkdir -p /etc/docker
 cat <<'EOF' | sudo tee /etc/docker/daemon.json
 {
+  "max-concurrent-downloads": 1,
   "log-driver": "json-file",
   "log-opts": {
     "max-size": "10m",
@@ -123,9 +139,32 @@ cat <<'EOF' | sudo tee /etc/docker/daemon.json
   }
 }
 EOF
+```
 
+**Datacenter using a regional registry mirror (e.g. `<YOUR_REGISTRY_MIRROR>`):**
+Keep both the mirror entries and `log-opts` inside the same JSON object so log rotation remains active:
+```bash
+sudo mkdir -p /etc/docker
+cat <<'EOF' | sudo tee /etc/docker/daemon.json
+{
+  "max-concurrent-downloads": 1,
+  "registry-mirrors": ["<YOUR_REGISTRY_MIRROR>"],
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  }
+}
+EOF
+```
+
+Restart Docker and grant your SSH user (`ubuntu`) access to the Docker CLI:
+
+```bash
 sudo systemctl enable --now docker
 sudo systemctl restart docker
+sudo usermod -aG docker "$USER"
+newgrp docker
 ```
 
 Verify Docker Engine and Docker Compose v2 are installed and running:
@@ -157,10 +196,11 @@ sudo ufw status verbose
 
 ## 6. Create Host Directories & Obtain IMS Source Code `[ONCE PER VPS]`
 
-Create `/opt/ims` for the application repository and `/var/backups/ims` (`0700`) for local backup archives:
+Create `/opt/ims` (owned by your current login user so Git/tar operations work cleanly) and `/var/backups/ims` (`0700`) for local backup archives:
 
 ```bash
 sudo mkdir -p /opt/ims /var/backups/ims
+sudo chown -R "$USER:$USER" /opt/ims
 sudo chmod 700 /var/backups/ims
 ```
 

@@ -1,5 +1,5 @@
-# syntax=docker/dockerfile:1
-FROM python:3.12-slim-bookworm
+ARG BASE_IMAGE=python:3.12-slim-bookworm
+FROM ${BASE_IMAGE}
 
 # Build-time company branding profile and optional overrides
 ARG BRAND_PROFILE=afra
@@ -9,6 +9,8 @@ ARG IMS_BRAND_TITLE=""
 ARG IMS_BRAND_SUBTITLE=""
 ARG IMS_BRAND_PRIMARY_COLOR=""
 ARG IMS_BRAND_SECONDARY_COLOR=""
+ARG PIP_INDEX_URL=""
+ARG PIP_TRUSTED_HOST=""
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -26,7 +28,11 @@ RUN groupadd --gid 10001 ims \
 
 # Install production Python dependencies using prebuilt wheels
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+RUN set -eu; \
+    set -- --no-cache-dir --retries 5 --timeout 60 -r /app/requirements.txt; \
+    if [ -n "${PIP_INDEX_URL}" ]; then set -- --index-url "${PIP_INDEX_URL}" "$@"; fi; \
+    if [ -n "${PIP_TRUSTED_HOST}" ]; then set -- --trusted-host "${PIP_TRUSTED_HOST}" "$@"; fi; \
+    pip install "$@"
 
 # Copy shared application source code
 COPY ims/ /app/ims/

@@ -24,6 +24,12 @@ ensure_network() {
         echo "[ims-ssl] Creating shared external network '${PROXY_NETWORK}'..."
         docker network create "${PROXY_NETWORK}" >/dev/null
     fi
+    for proxy_img in "nginx:1.27-alpine" "certbot/certbot:latest"; do
+        if ! docker image inspect "${proxy_img}" >/dev/null 2>&1; then
+            echo "[ims-ssl] Pulling '${proxy_img}' via Docker daemon..."
+            docker pull "${proxy_img}"
+        fi
+    done
 }
 
 generate_self_signed_cert() {
