@@ -23,7 +23,9 @@ if [[ -n "${PINNED_DIGEST}" ]]; then
     export IMS_BASE_IMAGE="${PINNED_DIGEST}"
 fi
 
-export COMPOSE_BAKE=false
+if ! docker buildx version >/dev/null 2>&1; then
+    export COMPOSE_BAKE=false
+fi
 echo "[ims] Rebuilding application image '${IMS_IMAGE_NAME}:${IMS_IMAGE_TAG}' for '${COMPOSE_PROJECT_NAME}'..."
 compose_cmd build app
 

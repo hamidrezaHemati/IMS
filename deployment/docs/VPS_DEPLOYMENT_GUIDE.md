@@ -20,7 +20,9 @@ Before requesting an HTTPS certificate from Let's Encrypt, configure the DNS rec
 | :--- | :--- | :--- | :--- | :--- |
 | `A` | `ims` (creates `ims.ultrasonic.ir`) | `<VPS_PUBLIC_IP>` | **DNS Only (Grey Cloud / Direct)** | `300` (5 min) or Auto |
 
-> **Important**: If using Cloudflare or ArvanCloud CDN, keep the record set to **DNS Only (unproxied)** at least during initial setup so Let's Encrypt HTTP-01 validation reaches port `80` on your VPS directly and large `50 MB` CAD/Excel uploads are not blocked by CDN upload caps.
+> **Important**:
+> 1. If using Cloudflare or ArvanCloud CDN, keep the record set to **DNS Only (unproxied / grey cloud)** so Let's Encrypt HTTP-01 validation reaches port `80` on your VPS directly and large `50 MB` CAD/Excel uploads are not blocked by CDN upload caps.
+> 2. **Why `http://<VPS_PUBLIC_IP>` does not open the app**: Application port `8000` is never exposed publicly, session cookies require HTTPS (`IMS_COOKIE_SECURE=true`), and central Nginx routes multiple companies strictly by domain name (`Host` / TLS `SNI`), intentionally dropping direct IP requests (`444` / `ssl_reject_handshake`). If DNS is not ready yet, you can still test Nginx locally using `--self-signed` in Section 11.1.
 
 Verify from your local computer (or from the VPS) that DNS resolves to `<VPS_PUBLIC_IP>`:
 
@@ -34,10 +36,10 @@ dig +short ims.ultrasonic.ir
 
 ### 2.1 Connect via SSH and Set Timezone
 
-Connect to your Ubuntu 22.04 VPS as `root` (or a `sudo`-enabled user):
+Connect to your Ubuntu 22.04 VPS as your `sudo`-enabled user (typically `ubuntu` or `root`):
 
 ```bash
-ssh root@<VPS_PUBLIC_IP>
+ssh <SSH_USER>@<VPS_PUBLIC_IP>
 ```
 
 Set the server timezone to `Asia/Tehran` so system cron logs align with IMS Jalali timestamps:
@@ -142,11 +144,14 @@ EOF
 ```
 
 **Datacenter using a regional registry mirror (e.g. `<YOUR_REGISTRY_MIRROR>`):**
-Keep both the mirror entries and `log-opts` inside the same JSON object so log rotation remains active:
+Keep both the mirror entries, `"features": {"containerd-snapshotter": false}` (avoids the Docker `29.1.x` containerd-snapshotter `HEAD registry-1.docker.io` bug `moby/moby#53933`), and `log-opts` inside the same JSON object:
 ```bash
 sudo mkdir -p /etc/docker
 cat <<'EOF' | sudo tee /etc/docker/daemon.json
 {
+  "features": {
+    "containerd-snapshotter": false
+  },
   "max-concurrent-downloads": 1,
   "registry-mirrors": ["<YOUR_REGISTRY_MIRROR>"],
   "log-driver": "json-file",
@@ -167,12 +172,14 @@ sudo usermod -aG docker "$USER"
 newgrp docker
 ```
 
-Verify Docker Engine and Docker Compose v2 are installed and running:
+Verify Docker Engine, storage driver (`overlay2`), configured mirrors (if any), and Docker Compose v2:
 
 ```bash
 docker --version
 docker compose version
+docker info | grep -E "Storage Driver|Registry Mirrors" -A 2
 ```
+*(Note: `newgrp docker` activates the `docker` group in your current terminal immediately; logging out and back into SSH makes it permanent for all future sessions.)*
 
 ---
 
@@ -196,21 +203,22 @@ sudo ufw status verbose
 
 ## 6. Create Host Directories & Obtain IMS Source Code `[ONCE PER VPS]`
 
-Create `/opt/ims` (owned by your current login user so Git/tar operations work cleanly) and `/var/backups/ims` (`0700`) for local backup archives:
+Create `/opt/ims` and `/var/backups/ims` owned by your current login user (`$USER`) so Git pulls, on-demand backups, and off-server `rsync` transfers all work without permission conflicts:
 
 ```bash
 sudo mkdir -p /opt/ims /var/backups/ims
-sudo chown -R "$USER:$USER" /opt/ims
-sudo chmod 700 /var/backups/ims
+sudo chown -R "$USER:$USER" /opt/ims /var/backups/ims
+chmod 700 /var/backups/ims
 ```
 
 ### Option A: Clone from Git Repository (Recommended)
 
-Replace `<GIT_REPO_URL>` with your private Git repository URL (HTTPS deploy token or SSH deploy key):
+Replace `<GIT_REPO_URL>` with your Git repository URL (for example `https://github.com/hamidrezaHemati/IMS.git`). Setting `core.fileMode false` ensures `chmod +x` never blocks future `git pull` updates:
 
 ```bash
 git clone --branch release_1-0 <GIT_REPO_URL> /opt/ims
 cd /opt/ims
+git config core.fileMode false
 chmod +x docker-entrypoint.sh deployment/scripts/*.sh
 ```
 
@@ -221,7 +229,7 @@ If transferring from your workstation via `scp`/tarball, run from your workstati
 ```bash
 # Run on your local machine from inside the IMS folder:
 tar --exclude='.git' --exclude='instance' --exclude='.venv' --exclude='venv' --exclude='__pycache__' -czf ims-release.tar.gz .
-scp ims-release.tar.gz root@<VPS_PUBLIC_IP>:/tmp/
+scp ims-release.tar.gz <SSH_USER>@<VPS_PUBLIC_IP>:/tmp/
 ```
 
 Then unpack on the VPS:
@@ -265,11 +273,11 @@ Run `init-env.sh` to copy `deployment/instances/afra.env.example` to `deployment
 
 **Important**: Copy and save the printed `Initial IMS 'admin' password` in your password manager!
 
-Inspect `deployment/instances/afra.env` to confirm the domain, branding, and permissions:
+Inspect `deployment/instances/afra.env` permissions and non-secret settings (avoid printing raw secrets in shared logs):
 
 ```bash
 ls -la deployment/instances/afra.env
-cat deployment/instances/afra.env
+grep -E '^(COMPOSE_PROJECT_NAME|IMS_DOMAIN|IMS_UPSTREAM_ALIAS|BRAND_PROFILE)=' deployment/instances/afra.env
 ```
 
 ### Alternative Manual Secret Generation (Reference)
@@ -310,7 +318,7 @@ If the VPS is ever under heavy load and you prefer building on a workstation wit
 # 1) On build machine (from repo root):
 docker build --build-arg BRAND_PROFILE=afra -t ims-afra:1.0.0 .
 docker save ims-afra:1.0.0 | gzip -9 > ims-afra-1.0.0.tar.gz
-scp ims-afra-1.0.0.tar.gz root@<VPS_PUBLIC_IP>:/tmp/
+scp ims-afra-1.0.0.tar.gz <SSH_USER>@<VPS_PUBLIC_IP>:/tmp/
 
 # 2) On the VPS:
 gunzip -c /tmp/ims-afra-1.0.0.tar.gz | docker load
@@ -337,8 +345,9 @@ docker compose -f docker-compose.yml -p ims-afra --env-file deployment/instances
 Check the initialization logs to confirm `"Database initialization completed successfully."` and Gunicorn startup:
 
 ```bash
-docker compose -f docker-compose.yml -p ims-afra --env-file deployment/instances/afra.env logs app
+./deployment/scripts/logs.sh afra app
 ```
+*(Press `Ctrl+C` to exit log streaming. Note that at this stage only `ims-afra-db-1` and `ims-afra-app-1` are running internally — central Nginx is started in Section 11 next.)*
 
 ---
 
@@ -359,7 +368,11 @@ What this single command does automatically:
 3. Requests a real 4096-bit RSA Let's Encrypt certificate via HTTP-01 webroot (`/.well-known/acme-challenge/`).
 4. Validates `nginx -t` and reloads Nginx (`nginx -s reload`) with zero downtime.
 
-> **Testing before DNS is ready?** Run `./deployment/scripts/issue-ssl.sh --self-signed ims.ultrasonic.ir` to start Nginx with a self-signed certificate first, then run `./deployment/scripts/issue-ssl.sh ims.ultrasonic.ir <YOUR_ADMIN_EMAIL>` once DNS propagates.
+> **Testing before DNS is ready?** Run `./deployment/scripts/issue-ssl.sh --self-signed ims.ultrasonic.ir` to start Nginx with a temporary self-signed certificate and verify routing locally on the VPS with:
+> ```bash
+> curl -k -H "Host: ims.ultrasonic.ir" https://127.0.0.1/api/health
+> ```
+> Once your DNS `A` record propagates (`dig +short ims.ultrasonic.ir` prints `<VPS_PUBLIC_IP>`), run `./deployment/scripts/issue-ssl.sh ims.ultrasonic.ir <YOUR_ADMIN_EMAIL>` to automatically replace the self-signed certificate with a real Let's Encrypt certificate.
 
 ### 11.2 Enable Automatic SSL Certificate Renewal `[ONCE FOR SHARED PROXY]`
 
@@ -442,7 +455,8 @@ cd /opt/ims
 # 1) Always take a fresh backup before updating
 ./deployment/scripts/backup.sh afra /var/backups/ims --keep-days 14
 
-# 2) Pull latest code
+# 2) Pull latest code (ensure fileMode is ignored so chmod +x never blocks git pull)
+git config core.fileMode false
 git pull origin release_1-0
 chmod +x docker-entrypoint.sh deployment/scripts/*.sh
 
@@ -469,14 +483,14 @@ Each run creates three files in `/var/backups/ims/ims-afra/`:
 
 ### 14.2 Schedule Automated Nightly Backups + Off-VPS Copy
 
-Schedule nightly local backups at `02:30` Tehran time (retaining 14 days locally to protect the 25 GB disk):
+Schedule nightly local backups at `02:30` Tehran time running as your deployment user (`$USER`, retaining 14 days locally to protect the 25 GB disk):
 
 ```bash
-cat <<'EOF' | sudo tee /etc/cron.d/ims-backups
+sudo tee /etc/cron.d/ims-backups > /dev/null <<EOF
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 
-30 2 * * * root /opt/ims/deployment/scripts/backup.sh afra /var/backups/ims --keep-days 14 >> /var/log/ims-backup.log 2>&1
+30 2 * * * $USER /opt/ims/deployment/scripts/backup.sh afra /var/backups/ims --keep-days 14 >> /var/backups/ims/backup.log 2>&1
 EOF
 sudo chmod 644 /etc/cron.d/ims-backups
 ```
@@ -484,7 +498,7 @@ sudo chmod 644 /etc/cron.d/ims-backups
 **Copy backups off the VPS** (run from your secure office backup machine or NAS):
 
 ```bash
-rsync -avz root@<VPS_PUBLIC_IP>:/var/backups/ims/ims-afra/ ./afra-ims-backups/
+rsync -avz <SSH_USER>@<VPS_PUBLIC_IP>:/var/backups/ims/ims-afra/ ./afra-ims-backups/
 ```
 
 ### 14.3 Restore a Backup
@@ -587,4 +601,6 @@ When you are ready to deploy a second independent IMS instance on this same VPS 
 | **`413 Request Entity Too Large`** when uploading `.step` or `.xlsx` | File exceeds `50 MB` Flask limit (`55 MB` Nginx limit), or an external CDN sits in front of the VPS. | Verify file is `<= 50 MB` and DNS is set to **DNS Only** (unproxied). |
 | **`403 Invalid request origin / CSRF`** on login | `IMS_COOKIE_SECURE=true` accessed over plain HTTP, or missing `IMS_TRUSTED_PROXIES=1`. | Always access via `https://ims.ultrasonic.ir` and ensure `IMS_TRUSTED_PROXIES=1` in `afra.env`. |
 | **Container exits immediately with `CHANGE_ME` error** | Placeholder secret left in `deployment/instances/afra.env`. | Edit `deployment/instances/afra.env` (or run `./deployment/scripts/init-env.sh afra --force` before first DB creation) to set real secrets. |
+| **`403 Forbidden` or `failed to resolve reference` on image pull/build** | Datacenter blocks `download.docker.com` / `registry-1.docker.io`, or Docker `29.1.x` `containerd-snapshotter` ignores `daemon.json` mirror. | Install via Section 4 Option B (`docker.io docker-compose-v2 docker-buildx`) and ensure `/etc/docker/daemon.json` sets `"features": {"containerd-snapshotter": false}` alongside `"registry-mirrors"`, then `sudo systemctl restart docker`. |
+| **`git pull` fails (`local changes to deployment/scripts/*.sh would be overwritten`)** | `chmod +x` changed executable file-mode bits tracked by Git on Linux. | Run `cd /opt/ims && git config core.fileMode false && git checkout -- . && git pull origin release_1-0 && chmod +x docker-entrypoint.sh deployment/scripts/*.sh`. |
 | **Slow `docker build` or memory pressure** | Swapfile missing or two builds run simultaneously. | Check `free -h` to confirm `/swapfile` is active (`Section 2.2`), stop concurrent builds, or use off-VPS build (`Section 9, Method B`). |
