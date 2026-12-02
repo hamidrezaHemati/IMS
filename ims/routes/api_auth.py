@@ -7,9 +7,11 @@ from ims.auth import (
     admin_required,
     authenticate_user,
     get_current_user,
+    get_role_label_fa,
     is_user_admin,
     login_required,
     prepare_password,
+    privileged_ops_required,
     verify_password,
 )
 from ims.db import AppError, get_db, translate_pg_error
@@ -30,7 +32,14 @@ def _public_user_dict(user: dict) -> dict:
         "id": user["id"],
         "role_id": user["role_id"],
         "role_name": user["role_name"],
+        "role_label_fa": user.get("role_label_fa") or get_role_label_fa(user),
         "is_admin": bool(user["is_admin"]),
+        "can_manage_users": bool(user.get("can_manage_users", user["is_admin"])),
+        "can_view_all_transactions": bool(user.get("can_view_all_transactions", user["is_admin"])),
+        "own_transactions_only": bool(user.get("own_transactions_only", not user["is_admin"])),
+        "can_export_excel": bool(user.get("can_export_excel", user["is_admin"])),
+        "can_import_excel": bool(user.get("can_import_excel", user["is_admin"])),
+        "can_manage_categories": bool(user.get("can_manage_categories", user["is_admin"])),
         "is_active": bool(user.get("is_active", True)),
         "first_name": user["first_name"],
         "last_name": user["last_name"],
@@ -142,12 +151,16 @@ def list_roles():
              ORDER BY id ASC;
             """
         )
-        roles = [dict(r) for r in cur.fetchall()]
+        roles = []
+        for r in cur.fetchall():
+            item = dict(r)
+            item["label_fa"] = get_role_label_fa(item["name"])
+            roles.append(item)
     return jsonify({"roles": roles})
 
 
 @bp.get("/users")
-@login_required
+@privileged_ops_required
 def list_users():
     current_user = get_current_user()
     is_admin = is_user_admin(current_user)
@@ -176,6 +189,7 @@ def list_users():
             users = []
             for r in cur.fetchall():
                 u = dict(r)
+                u["role_label_fa"] = get_role_label_fa(u.get("role_name"))
                 u["is_active"] = bool(u["is_active"])
                 u["created_at_jalali"] = format_jalali_datetime(u.get("created_at"))
                 users.append(u)
@@ -347,6 +361,69 @@ def update_user_status(user_id: int):
         user_name=actor["user_name"],
         success=True,
         details=f"Target user @{user['user_name']} (id={user['id']}) is_active={target_active}",
+    )
+    return jsonify({"user": user})
+
+
+@bp.patch("/users/<int:user_id>/role")
+@admin_required
+def update_user_role(user_id: int):
+    actor = get_current_user()
+    data = request.get_json(silent=True) or {}
+    req_role_id = parse_optional_int(data.get("role_id"), "role_id")
+    req_role_name = clean_text(data.get("role_name"), max_len=50)
+
+    if req_role_id is None and not req_role_name:
+        raise AppError("role_id or role_name is required.")
+
+    db = get_db()
+    with db.transaction() as cur:
+        if req_role_id is not None:
+            cur.execute("SELECT id, name FROM role WHERE id = %s;", (req_role_id,))
+        else:
+            cur.execute("SELECT id, name FROM role WHERE LOWER(name) = LOWER(%s);", (req_role_name,))
+        role_row = cur.fetchone()
+        if not role_row:
+            raise AppError("Selected role does not exist.", status_code=404)
+
+        if int(actor["id"]) == int(user_id) and str(role_row["name"]).lower() != "admin":
+            raise AppError("You cannot remove the admin role from your own account.")
+
+        cur.execute(
+            """
+            UPDATE app_user
+               SET role_id = %s,
+                   token_version = token_version + 1
+             WHERE id = %s
+            RETURNING id, role_id, first_name, last_name, user_name, is_active, created_at;
+            """,
+            (role_row["id"], user_id),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise AppError("User not found.", status_code=404)
+
+        cur.execute("DELETE FROM user_role_assignment WHERE user_id = %s;", (user_id,))
+        cur.execute(
+            """
+            INSERT INTO user_role_assignment (user_id, role_id)
+            VALUES (%s, %s)
+            ON CONFLICT (user_id, role_id) DO NOTHING;
+            """,
+            (user_id, role_row["id"]),
+        )
+
+    user = dict(row)
+    user["role_name"] = role_row["name"]
+    user["role_label_fa"] = get_role_label_fa(role_row["name"])
+    user["is_active"] = bool(user["is_active"])
+    user["created_at_jalali"] = format_jalali_datetime(user.get("created_at"))
+    log_security_event(
+        "USER_ROLE_CHANGED",
+        user_id=actor["id"],
+        user_name=actor["user_name"],
+        success=True,
+        details=f"Target user @{user['user_name']} (id={user['id']}) role={role_row['name']}",
     )
     return jsonify({"user": user})
 

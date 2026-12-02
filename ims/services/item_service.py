@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import uuid
 import psycopg2
+from ims.auth import effective_tx_user_restriction
 from ims.db import AppError, get_db, translate_pg_error
 from ims.item_specs import (
     SPEC_DEFINITIONS,
@@ -686,8 +687,13 @@ def list_items(filters: dict, paginate: bool = True) -> dict:
     }
 
 
-def get_item_detail(item_id: int, tx_limit: int = 50) -> dict:
+def get_item_detail(
+    item_id: int,
+    tx_limit: int = 50,
+    restrict_tx_user_id: int | None = None,
+) -> dict:
     """Return full item info, category-specific specs, inventory state, and transactions."""
+    restricted_uid = effective_tx_user_restriction(restrict_tx_user_id)
     db = get_db()
     with db.cursor() as cur:
         cur.execute(
@@ -732,8 +738,15 @@ def get_item_detail(item_id: int, tx_limit: int = 50) -> dict:
         if not item_row:
             raise AppError("Item not found.", status_code=404)
 
+        tx_where = "WHERE t.item_id = %s"
+        tx_params: list = [item_id]
+        if restricted_uid is not None:
+            tx_where += " AND t.user_id = %s"
+            tx_params.append(restricted_uid)
+        tx_params.append(tx_limit)
+
         cur.execute(
-            """
+            f"""
             SELECT
                 t.id,
                 t.user_id,
@@ -755,11 +768,11 @@ def get_item_detail(item_id: int, tx_limit: int = 50) -> dict:
                 t.description
             FROM inventory_transaction t
             JOIN app_user u ON u.id = t.user_id
-            WHERE t.item_id = %s
+            {tx_where}
             ORDER BY t.created_at DESC, t.id DESC
             LIMIT %s;
             """,
-            (item_id, tx_limit),
+            tuple(tx_params),
         )
         transactions = [dict(r) for r in cur.fetchall()]
 

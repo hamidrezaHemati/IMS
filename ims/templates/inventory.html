@@ -25,7 +25,9 @@
     <h2 class="card-title">فهرست قطعات انبار</h2>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
       <button type="button" id="inv-more-filters-btn" class="btn btn-sm" aria-expanded="false">نمایش فیلترهای بیشتر</button>
+      {% if current_user and current_user.can_export_excel %}
       <a href="{{ url_for('pages.reports') }}#export" class="btn btn-sm">خروجی اکسل</a>
+      {% endif %}
     </div>
   </div>
 

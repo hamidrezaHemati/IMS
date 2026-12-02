@@ -240,7 +240,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     toggleBtn.addEventListener("click", () => filterPanel.classList.toggle("open"));
   }
 
-  document.getElementById("r-dl-inv").addEventListener("click", async () => {
+  document.getElementById("r-dl-inv")?.addEventListener("click", async () => {
     try {
       await downloadExcel("/api/export/inventory", {}, "inventory_report.xlsx");
       toast("فایل اکسل کامل موجودی دانلود شد.", "success");
@@ -249,7 +249,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  document.getElementById("r-dl-as-of").addEventListener("click", async () => {
+  document.getElementById("r-dl-as-of")?.addEventListener("click", async () => {
     const asOfVal = document.getElementById("r-as-of-date").value.trim();
     if (!asOfVal) {
       toast("لطفاً ابتدا تاریخ شمسی مورد نظر را انتخاب یا وارد کنید.", "warning");
@@ -299,7 +299,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
     });
 
-  document.getElementById("ex-inv-dl-btn").addEventListener("click", async () => {
+  document.getElementById("ex-inv-dl-btn")?.addEventListener("click", async () => {
     try {
       const f = getInventoryExportFilters();
       const qs = buildQuery(f);

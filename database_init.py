@@ -1448,7 +1448,7 @@ def create_triggers(cur):
         print(f"❌ Database Trigger Creator failed: {error}", file=sys.stderr)
 
 def seed_initial_data(cursor):
-    """Seed core roles ('admin', 'employee') and initial hashed admin user."""
+    """Seed core roles ('admin', 'warehouse_manager', 'accountant', 'employee') and initial hashed admin user."""
     from ims.auth import prepare_password
 
     cursor.execute(
@@ -1456,18 +1456,26 @@ def seed_initial_data(cursor):
         INSERT INTO role (name, description)
         VALUES
             (%s, %s),
+            (%s, %s),
+            (%s, %s),
             (%s, %s)
         ON CONFLICT (name) DO NOTHING;
         """,
         (
             "admin",
             "System administrator with full access",
+            "warehouse_manager",
+            "Warehouse manager with full operational and reporting access",
+            "accountant",
+            "Accountant with full operational and financial reporting access",
             "employee",
-            "Standard internal employee",
+            "Standard internal employee with personal transaction visibility and no Excel export",
         ),
     )
 
-    cursor.execute("SELECT id, name FROM role WHERE name IN ('admin', 'employee');")
+    cursor.execute(
+        "SELECT id, name FROM role WHERE name IN ('admin', 'warehouse_manager', 'accountant', 'employee');"
+    )
     role_ids = {name: rid for rid, name in cursor.fetchall()}
     admin_role_id = role_ids["admin"]
 

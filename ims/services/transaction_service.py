@@ -3,6 +3,7 @@
 from decimal import Decimal
 import math
 import psycopg2
+from ims.auth import effective_tx_user_restriction
 from ims.db import AppError, get_db, translate_pg_error
 from ims.jalali import format_jalali_datetime, parse_filter_date_to_tehran_range
 from ims.services.item_service import (
@@ -464,6 +465,7 @@ def build_transaction_filter_sql(filters: dict) -> tuple[str, list]:
             "COALESCE(nu.material, '') ILIKE %s",
             "COALESCE(wa.material, '') ILIKE %s",
             "COALESCE(ori.material, '') ILIKE %s",
+            "COALESCE(ab.material, '') ILIKE %s",
             "COALESCE(cp.name, '') ILIKE %s",
             "COALESCE(cp.material, '') ILIKE %s",
             "COALESCE(asm.name, '') ILIKE %s",
@@ -497,10 +499,14 @@ def build_transaction_filter_sql(filters: dict) -> tuple[str, list]:
 
 def list_transactions(filters: dict, paginate: bool = True) -> dict:
     """Query inventory_transaction history with server-side filters and pagination."""
-    where_sql, params = build_transaction_filter_sql(filters)
+    effective_filters = dict(filters or {})
+    restricted_uid = effective_tx_user_restriction()
+    if restricted_uid is not None:
+        effective_filters["user_id"] = str(restricted_uid)
+    where_sql, params = build_transaction_filter_sql(effective_filters)
 
-    page = max(1, parse_optional_int(filters.get("page"), "page") or 1)
-    page_size = parse_optional_int(filters.get("page_size"), "page_size") or 30
+    page = max(1, parse_optional_int(effective_filters.get("page"), "page") or 1)
+    page_size = parse_optional_int(effective_filters.get("page_size"), "page_size") or 30
     page_size = max(1, min(page_size, 200))
     offset = (page - 1) * page_size
 

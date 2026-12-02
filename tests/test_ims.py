@@ -198,7 +198,7 @@ class IMSEndToEndTestCase(unittest.TestCase):
         roles_resp = self.client.get("/api/roles")
         self.assertEqual(roles_resp.status_code, 200)
         role_names = {r["name"] for r in roles_resp.get_json()["roles"]}
-        self.assertEqual(role_names, {"admin", "employee"})
+        self.assertEqual(role_names, {"admin", "warehouse_manager", "accountant", "employee"})
 
         created = self.client.post(
             "/api/users",
@@ -1023,8 +1023,19 @@ class IMSEndToEndTestCase(unittest.TestCase):
             self.assertNotIn('href="/users"', dash_html)
             self.assertIn('href="/settings"', dash_html)
             self.assertEqual(emp.get("/reports").status_code, 200)
-            self.assertEqual(emp.get("/api/export/inventory").status_code, 200)
+            self.assertEqual(emp.get("/api/export/inventory").status_code, 403)
+            self.assertEqual(emp.get("/api/export/transactions").status_code, 403)
+            self.assertEqual(emp.post("/api/bom/export", json={}).status_code, 403)
+            self.assertEqual(emp.get("/api/items/assembly-bom-template").status_code, 403)
+            self.assertEqual(emp.get("/api/users").status_code, 403)
             self.assertEqual(emp.get("/api/items/spec-schema").status_code, 200)
+
+            emp_tx_html = emp.get("/transactions").get_data(as_text=True)
+            self.assertNotIn("h-dl-all-btn", emp_tx_html)
+            self.assertNotIn("tx-export-btn", emp_tx_html)
+            emp_rep_html = emp.get("/reports").get_data(as_text=True)
+            self.assertNotIn("r-dl-inv", emp_rep_html)
+            self.assertNotIn("ex-inv-dl-btn", emp_rep_html)
 
             elec_id = self._get_category_by_path("Electronic")["id"]
             cat_add = emp.post("/api/categories", json={"name": "EmpCreatedSub", "parent_id": elec_id})
@@ -1953,9 +1964,8 @@ class IMSEndToEndTestCase(unittest.TestCase):
             ali_client2.post("/api/auth/login", json={"user_name": "ali_sec", "password": "AliPass123"}).status_code,
             200,
         )
-        # Non-admin GET /api/users does not leak role_name or transaction_count
-        emp_users = ali_client1.get("/api/users").get_json()["users"]
-        self.assertNotIn("transaction_count", emp_users[0])
+        # Employee is blocked from accessing user directory (/api/users)
+        self.assertEqual(ali_client1.get("/api/users").status_code, 403)
 
         # Ali changes password in client1 -> client2 session invalidated (401) via token_version bump!
         chg = ali_client1.put(
@@ -2389,6 +2399,210 @@ class IMSEndToEndTestCase(unittest.TestCase):
                         (hex_scr["id"],),
                     )
                 conn.rollback()
+
+    def test_17_four_role_rbac_and_own_transaction_isolation(self):
+        self.login_admin()
+
+        # 1) Create accountant, warehouse_manager, and two employees
+        acc_user = self.client.post(
+            "/api/users",
+            json={
+                "first_name": "Mina",
+                "last_name": "Accountant",
+                "user_name": "mina_acc",
+                "password": "PassUser123",
+                "role_name": "accountant",
+            },
+        ).get_json()["user"]
+        self.assertEqual(acc_user["role_name"], "accountant")
+
+        wm_user = self.client.post(
+            "/api/users",
+            json={
+                "first_name": "Reza",
+                "last_name": "Manager",
+                "user_name": "reza_wm",
+                "password": "PassUser123",
+                "role_name": "warehouse_manager",
+            },
+        ).get_json()["user"]
+        self.assertEqual(wm_user["role_name"], "warehouse_manager")
+
+        emp_a = self.client.post(
+            "/api/users",
+            json={
+                "first_name": "Nima",
+                "last_name": "StaffA",
+                "user_name": "nima_emp",
+                "password": "PassUser123",
+                "role_name": "employee",
+            },
+        ).get_json()["user"]
+        emp_b = self.client.post(
+            "/api/users",
+            json={
+                "first_name": "Omid",
+                "last_name": "StaffB",
+                "user_name": "omid_emp",
+                "password": "PassUser123",
+                "role_name": "employee",
+            },
+        ).get_json()["user"]
+
+        # Create a shared item & record OPENING by admin (qty +100)
+        cat_res = self._get_category_by_path("Electronic > Resistor")["id"]
+        shared_item = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "RBAC-SHARED-01",
+                "category_id": cat_res,
+                "location": "R-01",
+                "specs": {"model": "4.7K", "package_size": "0603"},
+            },
+        ).get_json()["item"]
+        sid = shared_item["id"]
+        self.assertEqual(
+            self.client.post(
+                "/api/transactions",
+                json={"item_id": sid, "transaction_type": "OPENING", "quantity": 100, "price": 2000},
+            ).status_code,
+            201,
+        )
+
+        # 2) Employee A records OUT 10, Employee B records OUT 15
+        c_emp_a = self.app.test_client()
+        c_emp_b = self.app.test_client()
+        self.assertEqual(
+            c_emp_a.post("/api/auth/login", json={"user_name": "nima_emp", "password": "PassUser123"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            c_emp_b.post("/api/auth/login", json={"user_name": "omid_emp", "password": "PassUser123"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            c_emp_a.post(
+                "/api/transactions",
+                json={"item_id": sid, "transaction_type": "OUT", "quantity": 10, "description": "Nima withdrawal"},
+            ).status_code,
+            201,
+        )
+        self.assertEqual(
+            c_emp_b.post(
+                "/api/transactions",
+                json={"item_id": sid, "transaction_type": "OUT", "quantity": 15, "description": "Omid withdrawal"},
+            ).status_code,
+            201,
+        )
+
+        # 3) Employee A sees full warehouse stock (100 - 10 - 15 = 75) on inventory & item detail,
+        #    but ONLY sees their own transaction in /api/transactions, dashboard, item detail, and analytics!
+        emp_a_items = c_emp_a.get("/api/items?item_code=RBAC-SHARED-01").get_json()["items"]
+        self.assertEqual(emp_a_items[0]["quantity"], 75)
+
+        # Even if Employee A tries to spoof ?user_id=<emp_b_id>, server enforces user_id = emp_a["id"]
+        emp_a_tx = c_emp_a.get(f"/api/transactions?user_id={emp_b['id']}").get_json()
+        self.assertEqual(emp_a_tx["total"], 1)
+        self.assertTrue(all(t["user_id"] == emp_a["id"] for t in emp_a_tx["transactions"]))
+
+        emp_a_dash = c_emp_a.get("/api/dashboard/summary").get_json()
+        self.assertEqual(emp_a_dash["metrics"]["total_tx_count"], 1)
+        self.assertEqual(emp_a_dash["metrics"]["outgoing_tx_count"], 1)
+        self.assertTrue(all(m["user_name"] == "nima_emp" for m in emp_a_dash["recent_movements"]))
+        self.assertGreater(emp_a_dash["metrics"]["distinct_items"], 5)
+
+        emp_a_detail = c_emp_a.get(f"/api/items/{sid}").get_json()["item"]
+        self.assertEqual(emp_a_detail["quantity"], 75)
+        self.assertEqual(len(emp_a_detail["transactions"]), 1)
+        self.assertEqual(emp_a_detail["transactions"][0]["user_name"], "nima_emp")
+
+        emp_a_analytics = c_emp_a.get("/api/reports/analytics").get_json()
+        total_analytic_tx = sum(r["tx_count"] for r in emp_a_analytics["movement_summary"])
+        self.assertEqual(total_analytic_tx, 1)
+
+        # 4) Verify Accountant and Warehouse Manager have identical full operational & reporting access,
+        #    personal /settings access, and NO access to /users or /api/audit-logs.
+        for uname, expected_role in (("mina_acc", "accountant"), ("reza_wm", "warehouse_manager")):
+            with self.app.test_client() as priv_c:
+                lr = priv_c.post("/api/auth/login", json={"user_name": uname, "password": "PassUser123"})
+                self.assertEqual(lr.status_code, 200)
+                u_info = lr.get_json()["user"]
+                self.assertEqual(u_info["role_name"], expected_role)
+                self.assertFalse(u_info["is_admin"])
+                self.assertTrue(u_info["can_export_excel"])
+                self.assertTrue(u_info["can_import_excel"])
+                self.assertTrue(u_info["can_view_all_transactions"])
+
+                # Allowed operational, Excel import/export, category edit, and personal settings
+                self.assertEqual(priv_c.get("/excel").status_code, 200)
+                self.assertEqual(priv_c.get("/api/import/template/screw").status_code, 200)
+                self.assertEqual(priv_c.get("/api/export/inventory").status_code, 200)
+                self.assertEqual(priv_c.get("/api/export/transactions").status_code, 200)
+                self.assertEqual(priv_c.get("/api/items/assembly-bom-template").status_code, 200)
+                self.assertEqual(priv_c.get("/settings").status_code, 200)
+
+                # Sees ALL 3 transactions (admin + emp_a + emp_b) on RBAC-SHARED-01
+                detail_priv = priv_c.get(f"/api/items/{sid}").get_json()["item"]
+                self.assertEqual(len(detail_priv["transactions"]), 3)
+                tx_priv = priv_c.get(f"/api/transactions?item_id={sid}").get_json()
+                self.assertEqual(tx_priv["total"], 3)
+
+                # GET /api/users works for transaction filter dropdown without leaking admin-only fields
+                u_list_resp = priv_c.get("/api/users")
+                self.assertEqual(u_list_resp.status_code, 200)
+                u_list = u_list_resp.get_json()["users"]
+                self.assertNotIn("transaction_count", u_list[0])
+                self.assertNotIn("role_name", u_list[0])
+
+                # Blocked from user management & security audit logs
+                self.assertEqual(priv_c.get("/users").status_code, 403)
+                self.assertEqual(priv_c.get("/api/audit-logs").status_code, 403)
+                self.assertEqual(
+                    priv_c.post(
+                        "/api/users",
+                        json={
+                            "first_name": "No",
+                            "last_name": "Way",
+                            "user_name": f"blocked_{uname}",
+                            "password": "PassUser123",
+                        },
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    priv_c.patch(f"/api/users/{emp_a['id']}/status", json={"is_active": False}).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    priv_c.patch(f"/api/users/{emp_a['id']}/role", json={"role_name": "admin"}).status_code,
+                    403,
+                )
+
+                dash_priv_html = priv_c.get("/").get_data(as_text=True)
+                self.assertIn('href="/excel"', dash_priv_html)
+                self.assertNotIn('href="/users"', dash_priv_html)
+                self.assertIn('href="/settings"', dash_priv_html)
+
+        # 5) Admin role update invalidates user's old session immediately and applies new role on re-login
+        admin_me = self.client.get("/api/auth/me").get_json()["user"]
+        self.assertEqual(
+            self.client.patch(f"/api/users/{admin_me['id']}/role", json={"role_name": "employee"}).status_code,
+            400,
+        )
+        promote_resp = self.client.patch(
+            f"/api/users/{emp_a['id']}/role",
+            json={"role_name": "warehouse_manager"},
+        )
+        self.assertEqual(promote_resp.status_code, 200)
+        self.assertEqual(promote_resp.get_json()["user"]["role_name"], "warehouse_manager")
+        # Old c_emp_a session is invalidated via token_version bump
+        self.assertEqual(c_emp_a.get("/api/auth/me").status_code, 401)
+        # Re-login grants warehouse_manager Excel export access
+        self.assertEqual(
+            c_emp_a.post("/api/auth/login", json={"user_name": "nima_emp", "password": "PassUser123"}).status_code,
+            200,
+        )
+        self.assertEqual(c_emp_a.get("/api/export/inventory").status_code, 200)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ import {
   fmtPriceInline,
   fmtQty,
   fmtSignedTxQtyHtml,
+  isOwnTransactionsOnly,
   openItemDetailModal,
   toast,
   txTypeBadge,
@@ -167,7 +168,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("hist-filters").classList.toggle("open");
   });
 
-  document.getElementById("h-dl-all-btn").addEventListener("click", async () => {
+  document.getElementById("h-dl-all-btn")?.addEventListener("click", async () => {
     try {
       await downloadExcel("/api/export/transactions", {}, "transactions_report.xlsx");
       toast("فایل اکسل کامل تراکنش‌ها دانلود شد.", "success");
@@ -176,21 +177,25 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  try {
-    const userData = await apiFetch("/api/users");
-    const sel = document.getElementById("h-user");
-    (userData.users || []).forEach((u) => {
-      const opt = document.createElement("option");
-      opt.value = u.id;
-      opt.textContent = `${u.first_name} ${u.last_name} (@${u.user_name})`;
-      sel.appendChild(opt);
-    });
-  } catch (err) {
-    toast(err.message, "error");
+  if (!isOwnTransactionsOnly()) {
+    try {
+      const userData = await apiFetch("/api/users");
+      const sel = document.getElementById("h-user");
+      if (sel) {
+        (userData.users || []).forEach((u) => {
+          const opt = document.createElement("option");
+          opt.value = u.id;
+          opt.textContent = `${u.first_name} ${u.last_name} (@${u.user_name})`;
+          sel.appendChild(opt);
+        });
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
   }
 
   ["h-type", "h-user", "h-from", "h-to"].forEach((id) => {
-    document.getElementById(id).addEventListener("change", () => loadTransactions(true));
+    document.getElementById(id)?.addEventListener("change", () => loadTransactions(true));
   });
 
   document.getElementById("h-apply-btn").addEventListener("click", () => loadTransactions(true));
@@ -199,7 +204,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
   document.getElementById("h-reset-btn").addEventListener("click", () => {
     ["h-search", "h-user", "h-from", "h-to"].forEach((id) => {
-      document.getElementById(id).value = "";
+      const el = document.getElementById(id);
+      if (el) el.value = "";
     });
     document.getElementById("h-type").value = DEFAULT_TX_TYPE_FILTER;
     loadTransactions(true);
@@ -223,7 +229,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  document.getElementById("tx-export-btn").addEventListener("click", async () => {
+  document.getElementById("tx-export-btn")?.addEventListener("click", async () => {
     const f = getFilters(1);
     delete f.page;
     delete f.page_size;

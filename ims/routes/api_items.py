@@ -1,7 +1,7 @@
 """Items and inventory query/CRUD API endpoints."""
 
 from flask import Blueprint, current_app, jsonify, make_response, request, send_file
-from ims.auth import get_current_user, login_required
+from ims.auth import excel_export_required, get_current_user, login_required
 from ims.db import AppError
 from ims.item_specs import get_public_schema
 from ims.security import log_security_event
@@ -18,7 +18,7 @@ def spec_schema():
 
 
 @bp.get("/assembly-bom-template")
-@login_required
+@excel_export_required
 def assembly_bom_template():
     xlsx_bytes = assembly_service.generate_assembly_bom_template_xlsx()
     resp = make_response(xlsx_bytes)

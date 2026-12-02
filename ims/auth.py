@@ -3,7 +3,7 @@
 from functools import wraps
 import hashlib
 import re
-from flask import g, jsonify, redirect, render_template, request, session, url_for
+from flask import g, has_request_context, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 from ims.db import AppError, get_db
 from ims.security import sanitize_next_url
@@ -39,11 +39,102 @@ def verify_password(stored_value: str | None, provided_password: str | None) -> 
     return check_password_hash(stored_value, provided_password)
 
 
+ROLE_ADMIN = "admin"
+ROLE_WAREHOUSE_MANAGER = "warehouse_manager"
+ROLE_ACCOUNTANT = "accountant"
+ROLE_EMPLOYEE = "employee"
+
+PRIVILEGED_OPS_ROLES = frozenset({
+    ROLE_ADMIN,
+    ROLE_WAREHOUSE_MANAGER,
+    ROLE_ACCOUNTANT,
+})
+
+ROLE_LABELS_FA = {
+    ROLE_ADMIN: "مدیر سیستم",
+    ROLE_WAREHOUSE_MANAGER: "مدیر انبار",
+    ROLE_ACCOUNTANT: "حسابدار",
+    ROLE_EMPLOYEE: "کارمند",
+}
+
+
+def get_role_key(user_or_role: dict | str | None) -> str:
+    """Normalize role name from a user dict or raw string."""
+    if isinstance(user_or_role, dict):
+        if bool(user_or_role.get("is_admin")):
+            return ROLE_ADMIN
+        raw = user_or_role.get("role_name")
+    else:
+        raw = user_or_role
+    return str(raw or "").strip().lower()
+
+
+def get_role_label_fa(user_or_role: dict | str | None) -> str:
+    """Return Persian display title for a role."""
+    key = get_role_key(user_or_role)
+    return ROLE_LABELS_FA.get(key, str(key or "کاربر"))
+
+
 def is_user_admin(user: dict | None) -> bool:
     """Return True if the given user holds the admin role."""
     if not user:
         return False
-    return bool(user.get("is_admin")) or (str(user.get("role_name") or "").lower() == "admin")
+    return get_role_key(user) == ROLE_ADMIN
+
+
+def has_privileged_ops(user: dict | None) -> bool:
+    """Return True for admin, warehouse_manager, and accountant roles."""
+    if not user:
+        return False
+    return get_role_key(user) in PRIVILEGED_OPS_ROLES
+
+
+def can_view_all_transactions(user: dict | None) -> bool:
+    """Return True if user may view transactions created by all users."""
+    return has_privileged_ops(user)
+
+
+def can_export_excel(user: dict | None) -> bool:
+    """Return True if user may export/download Excel workbooks."""
+    return has_privileged_ops(user)
+
+
+def can_import_excel(user: dict | None) -> bool:
+    """Return True if user may access Initial Inventory Excel import."""
+    return has_privileged_ops(user)
+
+
+def can_manage_categories(user: dict | None) -> bool:
+    """Return True if user may edit or delete categories."""
+    return has_privileged_ops(user)
+
+
+def effective_tx_user_restriction(explicit_user_id: int | None = None) -> int | None:
+    """Return user_id when active request belongs to a role restricted to own transactions."""
+    if explicit_user_id is not None:
+        return int(explicit_user_id)
+    if has_request_context():
+        user = get_current_user()
+        if user and not can_view_all_transactions(user):
+            return int(user["id"])
+    return None
+
+
+def attach_user_permissions(user: dict) -> dict:
+    """Populate derived role labels and capability flags onto a user dict."""
+    role_key = get_role_key(user)
+    is_admin = role_key == ROLE_ADMIN
+    priv = role_key in PRIVILEGED_OPS_ROLES
+    user["role_name"] = role_key or user.get("role_name")
+    user["role_label_fa"] = get_role_label_fa(role_key)
+    user["is_admin"] = is_admin
+    user["can_manage_users"] = is_admin
+    user["can_view_all_transactions"] = priv
+    user["own_transactions_only"] = not priv
+    user["can_export_excel"] = priv
+    user["can_import_excel"] = priv
+    user["can_manage_categories"] = priv
+    return user
 
 
 def authenticate_user(user_name: str, password: str) -> dict:
@@ -91,7 +182,7 @@ def authenticate_user(user_name: str, password: str) -> dict:
     if not row["is_active"]:
         raise AppError("This account has been deactivated.", status_code=403, code="account_disabled")
 
-    return {
+    return attach_user_permissions({
         "id": row["id"],
         "role_id": row["role_id"],
         "role_name": row["role_name"],
@@ -102,7 +193,7 @@ def authenticate_user(user_name: str, password: str) -> dict:
         "last_name": row["last_name"],
         "user_name": row["user_name"],
         "created_at": row["created_at"],
-    }
+    })
 
 
 def get_current_user() -> dict | None:
@@ -161,7 +252,7 @@ def get_current_user() -> dict | None:
     result = dict(user)
     result["is_admin"] = bool(result["is_admin"])
     result["is_active"] = bool(result["is_active"])
-    g.current_user = result
+    g.current_user = attach_user_permissions(result)
     return g.current_user
 
 
@@ -205,6 +296,53 @@ def admin_required(view):
                 }), 403
             return render_template("403.html", active_page=""), 403
 
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def privileged_ops_required(view):
+    """Require admin, warehouse_manager, or accountant role (blocks standard employee)."""
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        user = get_current_user()
+        if user is None:
+            if request.path.startswith("/api/"):
+                return jsonify({
+                    "error": "Authentication required.",
+                    "code": "unauthorized",
+                }), 401
+            safe_next = sanitize_next_url(request.full_path.rstrip("?"))
+            return redirect(url_for("pages.login", next=safe_next))
+
+        if not has_privileged_ops(user):
+            if request.path.startswith("/api/"):
+                return jsonify({
+                    "error": "You do not have permission to perform this action.",
+                    "code": "forbidden",
+                }), 403
+            return render_template("403.html", active_page=""), 403
+
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def excel_export_required(view):
+    """Require Excel export permission (admin, warehouse_manager, or accountant)."""
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        user = get_current_user()
+        if user is None:
+            return jsonify({
+                "error": "Authentication required.",
+                "code": "unauthorized",
+            }), 401
+        if not can_export_excel(user):
+            return jsonify({
+                "error": "Excel export is not permitted for your role.",
+                "code": "forbidden",
+            }), 403
         return view(*args, **kwargs)
 
     return wrapped

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from flask import Blueprint, current_app, make_response, redirect, render_template, send_file, url_for
-from ims.auth import admin_required, get_current_user, login_required
+from ims.auth import admin_required, get_current_user, login_required, privileged_ops_required
 from ims.branding import render_brand_css
 
 bp = Blueprint("pages", __name__)
@@ -75,7 +75,7 @@ def reports():
 
 
 @bp.get("/excel")
-@admin_required
+@privileged_ops_required
 def excel():
     return render_template("excel.html", active_page="excel")
 

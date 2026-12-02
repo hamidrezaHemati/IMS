@@ -1,7 +1,7 @@
 """Type-aware Initial Inventory Excel import & template download API endpoints."""
 
 from flask import Blueprint, current_app, jsonify, make_response, request
-from ims.auth import admin_required, get_current_user
+from ims.auth import get_current_user, privileged_ops_required
 from ims.item_specs import get_spec_definition
 from ims.services import import_service
 from ims.utils import save_uploaded_xlsx
@@ -10,7 +10,7 @@ bp = Blueprint("api_import", __name__, url_prefix="/api/import")
 
 
 @bp.get("/template/<item_type>")
-@admin_required
+@privileged_ops_required
 def download_import_template(item_type: str):
     get_spec_definition(item_type)
     xlsx_bytes = import_service.generate_import_template_xlsx(item_type)
@@ -25,7 +25,7 @@ def download_import_template(item_type: str):
 
 
 @bp.post("/upload")
-@admin_required
+@privileged_ops_required
 def upload_import_file():
     item_type = (request.form.get("item_type") or "").strip()
     get_spec_definition(item_type)
@@ -46,7 +46,7 @@ def upload_import_file():
 
 
 @bp.post("/inspect")
-@admin_required
+@privileged_ops_required
 def inspect_import_sheet():
     data = request.get_json(silent=True) or {}
     item_type = (data.get("item_type") or "").strip()
@@ -62,7 +62,7 @@ def inspect_import_sheet():
 
 
 @bp.post("/preview")
-@admin_required
+@privileged_ops_required
 def preview_import():
     data = request.get_json(silent=True) or {}
     item_type = (data.get("item_type") or "").strip()
@@ -80,7 +80,7 @@ def preview_import():
 
 
 @bp.post("/confirm")
-@admin_required
+@privileged_ops_required
 def confirm_import():
     user = get_current_user()
     data = request.get_json(silent=True) or {}

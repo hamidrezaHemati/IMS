@@ -1,5 +1,5 @@
 import { apiFetch, buildQuery } from "./api.js";
-import { escapeHtml, fmtPriceInline, fmtQty, stockBadge, toast } from "./ui.js";
+import { canExportExcel, escapeHtml, fmtPriceInline, fmtQty, stockBadge, toast } from "./ui.js";
 
 let _schemaCache = null;
 let _schemaPromise = null;
@@ -234,7 +234,7 @@ function mountAssemblyComponentsEditor(container, initialComponents = [], exclud
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <input id="m-asm-bom-file" type="file" accept=".xlsx" class="hidden">
         <button type="button" id="m-asm-bom-upload-btn" class="btn btn-sm btn-accent">بارگذاری از اکسل BOM (.xlsx)</button>
-        <a href="/api/items/assembly-bom-template" class="btn btn-sm">فایل نمونه (.xlsx)</a>
+        ${canExportExcel() ? `<a href="/api/items/assembly-bom-template" class="btn btn-sm">فایل نمونه (.xlsx)</a>` : ""}
       </div>
       <label class="checkbox-row" style="min-height:28px;font-size:0.8rem;">
         <input id="m-asm-bom-replace" type="checkbox">
