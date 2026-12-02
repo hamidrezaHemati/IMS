@@ -146,6 +146,7 @@ def create_tables(cur):
                     'nut',
                     'washer',
                     'o_ring',
+                    'angle_bar',
                     'custom_part',
                     'assembled_item'
                 )
@@ -249,7 +250,7 @@ def create_tables(cur):
         CONSTRAINT chk_screw_head_type
             CHECK (
                 head_type IS NULL
-                OR head_type IN ('سرخزینه', 'آلنی', 'قارچی', 'مغزی')
+                OR head_type IN ('سرخزینه', 'آلنی', 'قارچی', 'مغزی', 'شش ضلعی')
             ),
 
         CONSTRAINT chk_screw_drive_type
@@ -282,7 +283,8 @@ def create_tables(cur):
 
     CREATE TABLE IF NOT EXISTS washer (
         item_id         BIGINT PRIMARY KEY,
-        diameter        NUMERIC(10,3) NOT NULL,
+        inner_diameter  NUMERIC(10,3) NOT NULL,
+        outer_diameter  NUMERIC(10,3) NOT NULL,
         washer_type     VARCHAR(20) NULL,
         material        VARCHAR(30) NULL,
 
@@ -292,8 +294,11 @@ def create_tables(cur):
             ON UPDATE RESTRICT
             ON DELETE CASCADE,
 
-        CONSTRAINT chk_washer_diameter
-            CHECK (diameter > 0),
+        CONSTRAINT chk_washer_inner_diameter
+            CHECK (inner_diameter > 0),
+
+        CONSTRAINT chk_washer_outer_gt_inner
+            CHECK (outer_diameter > inner_diameter),
 
         CONSTRAINT chk_washer_type
             CHECK (
@@ -334,6 +339,31 @@ def create_tables(cur):
             CHECK (
                 material IS NULL
                 OR material IN ('NBR', 'VITON', 'SILICONE')
+            )
+    );
+
+    CREATE TABLE IF NOT EXISTS angle_bar (
+        item_id         BIGINT PRIMARY KEY,
+        length          NUMERIC(10,3) NOT NULL,
+        width           NUMERIC(10,3) NOT NULL,
+        material        VARCHAR(30) NULL,
+
+        CONSTRAINT fk_angle_bar_item
+            FOREIGN KEY (item_id)
+            REFERENCES item(id)
+            ON UPDATE RESTRICT
+            ON DELETE CASCADE,
+
+        CONSTRAINT chk_angle_bar_length
+            CHECK (length > 0),
+
+        CONSTRAINT chk_angle_bar_width
+            CHECK (width > 0),
+
+        CONSTRAINT chk_angle_bar_material
+            CHECK (
+                material IS NULL
+                OR material IN ('ALUMINUM', 'IRON', 'PLASTIC')
             )
     );
 
@@ -607,11 +637,14 @@ def create_tables(cur):
     CREATE INDEX IF NOT EXISTS idx_nut_diameter
         ON nut(diameter);
 
-    CREATE INDEX IF NOT EXISTS idx_washer_diameter
-        ON washer(diameter);
+    CREATE INDEX IF NOT EXISTS idx_washer_dims
+        ON washer(inner_diameter, outer_diameter);
 
     CREATE INDEX IF NOT EXISTS idx_o_ring_dims
         ON o_ring(inner_diameter, outer_diameter, cross_section);
+
+    CREATE INDEX IF NOT EXISTS idx_angle_bar_dims
+        ON angle_bar(length, width);
 
     CREATE INDEX IF NOT EXISTS idx_custom_part_name
         ON custom_part(name);
@@ -1144,6 +1177,8 @@ def create_triggers(cur):
                 RETURN 'washer';
             ELSIF v_leaf_key IN ('o-ring', 'o_ring', 'oring', 'o-rings', 'o_rings', 'orings', 'اورینگ', 'او-رینگ', 'اورینگ‌ها', 'اورینگ ها') THEN
                 RETURN 'o_ring';
+            ELSIF v_leaf_key IN ('angle', 'angles', 'angle bar', 'angle bars', 'angle_bar', 'angle bracket', 'angle brackets', 'l-bracket', 'nabshi', 'نبشی', 'نبشی‌ها', 'نبشی ها') THEN
+                RETURN 'angle_bar';
             END IF;
         END IF;
 
@@ -1181,6 +1216,9 @@ def create_triggers(cur):
             RETURN TRUE;
         END IF;
         IF p_keep_spec <> 'o_ring' AND EXISTS (SELECT 1 FROM o_ring WHERE item_id = p_item_id) THEN
+            RETURN TRUE;
+        END IF;
+        IF p_keep_spec <> 'angle_bar' AND EXISTS (SELECT 1 FROM angle_bar WHERE item_id = p_item_id) THEN
             RETURN TRUE;
         END IF;
         IF p_keep_spec <> 'custom_part' AND EXISTS (SELECT 1 FROM custom_part WHERE item_id = p_item_id) THEN
@@ -1295,6 +1333,12 @@ def create_triggers(cur):
     BEFORE INSERT OR UPDATE ON o_ring
     FOR EACH ROW
     EXECUTE FUNCTION fn_validate_spec_row('o_ring');
+
+    DROP TRIGGER IF EXISTS trg_validate_spec_angle_bar ON angle_bar;
+    CREATE TRIGGER trg_validate_spec_angle_bar
+    BEFORE INSERT OR UPDATE ON angle_bar
+    FOR EACH ROW
+    EXECUTE FUNCTION fn_validate_spec_row('angle_bar');
 
     DROP TRIGGER IF EXISTS trg_validate_spec_custom_part ON custom_part;
     CREATE TRIGGER trg_validate_spec_custom_part

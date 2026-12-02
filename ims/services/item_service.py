@@ -73,6 +73,7 @@ LEFT JOIN screw sc ON sc.item_id = i.id
 LEFT JOIN nut nu ON nu.item_id = i.id
 LEFT JOIN washer wa ON wa.item_id = i.id
 LEFT JOIN o_ring ori ON ori.item_id = i.id
+LEFT JOIN angle_bar ab ON ab.item_id = i.id
 LEFT JOIN custom_part cp ON cp.item_id = i.id
 LEFT JOIN assembled_item asm ON asm.item_id = i.id
 """
@@ -99,7 +100,8 @@ ITEM_SPECS_SELECT_SQL = """
     nu.diameter AS nu_diameter,
     nu.material AS nu_material,
     wa.item_id AS wa_present,
-    wa.diameter AS wa_diameter,
+    wa.inner_diameter AS wa_inner_diameter,
+    wa.outer_diameter AS wa_outer_diameter,
     wa.washer_type AS wa_washer_type,
     wa.material AS wa_material,
     ori.item_id AS ori_present,
@@ -107,6 +109,10 @@ ITEM_SPECS_SELECT_SQL = """
     ori.outer_diameter AS ori_outer_diameter,
     ori.cross_section AS ori_cross_section,
     ori.material AS ori_material,
+    ab.item_id AS ab_present,
+    ab.length AS ab_length,
+    ab.width AS ab_width,
+    ab.material AS ab_material,
     cp.item_id AS cp_present,
     cp.name AS cp_name,
     cp.material AS cp_material,
@@ -128,6 +134,7 @@ CASE
     WHEN nu.item_id IS NOT NULL THEN 'nut'
     WHEN wa.item_id IS NOT NULL THEN 'washer'
     WHEN ori.item_id IS NOT NULL THEN 'o_ring'
+    WHEN ab.item_id IS NOT NULL THEN 'angle_bar'
     WHEN cp.item_id IS NOT NULL THEN 'custom_part'
     WHEN asm.item_id IS NOT NULL THEN 'assembled_item'
     ELSE NULL
@@ -139,8 +146,9 @@ _SPEC_PREFIX_AND_FIELDS = {
     "spacer": ("sp_", ("diameter", "length", "material", "spacer_type")),
     "screw": ("sc_", ("diameter", "length", "material", "head_type", "drive_type")),
     "nut": ("nu_", ("diameter", "material")),
-    "washer": ("wa_", ("diameter", "washer_type", "material")),
+    "washer": ("wa_", ("inner_diameter", "outer_diameter", "washer_type", "material")),
     "o_ring": ("ori_", ("inner_diameter", "outer_diameter", "cross_section", "material")),
+    "angle_bar": ("ab_", ("length", "width", "material")),
     "custom_part": ("cp_", ("name", "material", "pdf_file", "pdf_original_name", "step_file", "step_original_name")),
     "assembled_item": ("asm_", ("name", "component_count", "in_stock_units")),
 }
@@ -150,8 +158,9 @@ _SPEC_WRITE_COLUMNS = {
     "spacer": ("diameter", "length", "material", "spacer_type"),
     "screw": ("diameter", "length", "material", "head_type", "drive_type"),
     "nut": ("diameter", "material"),
-    "washer": ("diameter", "washer_type", "material"),
+    "washer": ("inner_diameter", "outer_diameter", "washer_type", "material"),
     "o_ring": ("inner_diameter", "outer_diameter", "material"),
+    "angle_bar": ("length", "width", "material"),
     "custom_part": ("name", "material"),
     "assembled_item": ("name",),
 }
@@ -163,8 +172,9 @@ _RAW_SPEC_COLS = tuple(
         ("sp_", ("present", "diameter", "length", "material", "spacer_type")),
         ("sc_", ("present", "diameter", "length", "material", "head_type", "drive_type")),
         ("nu_", ("present", "diameter", "material")),
-        ("wa_", ("present", "diameter", "washer_type", "material")),
+        ("wa_", ("present", "inner_diameter", "outer_diameter", "washer_type", "material")),
         ("ori_", ("present", "inner_diameter", "outer_diameter", "cross_section", "material")),
+        ("ab_", ("present", "length", "width", "material")),
         ("cp_", ("present", "name", "material", "pdf_file", "pdf_original_name", "step_file", "step_original_name")),
         ("asm_", ("present", "name", "component_count", "in_stock_units")),
     )
@@ -186,6 +196,8 @@ _SORT_EXPRESSIONS = {
 _ALL_MATERIAL_ENUMS = {
     "STAINLESS_STEEL": "STAINLESS_STEEL",
     "STAINLESS STEEL": "STAINLESS_STEEL",
+    "ALUMINUM": "ALUMINUM",
+    "ALUMINIUM": "ALUMINUM",
     "PLASTIC": "PLASTIC",
     "BLACK": "BLACK",
     "WHITE": "WHITE",
@@ -298,6 +310,7 @@ def build_inventory_filter_sql(filters: dict) -> tuple[str, list]:
             "COALESCE(wa.washer_type, '') ILIKE %s",
             "COALESCE(wa.material, '') ILIKE %s",
             "COALESCE(ori.material, '') ILIKE %s",
+            "COALESCE(ab.material, '') ILIKE %s",
             "COALESCE(cp.name, '') ILIKE %s",
             "COALESCE(cp.material, '') ILIKE %s",
             "COALESCE(asm.name, '') ILIKE %s",
@@ -307,10 +320,13 @@ def build_inventory_filter_sql(filters: dict) -> tuple[str, list]:
             f"{_trim_num_sql('sc.diameter')} ILIKE %s",
             f"{_trim_num_sql('sc.length')} ILIKE %s",
             f"{_trim_num_sql('nu.diameter')} ILIKE %s",
-            f"{_trim_num_sql('wa.diameter')} ILIKE %s",
+            f"{_trim_num_sql('wa.inner_diameter')} ILIKE %s",
+            f"{_trim_num_sql('wa.outer_diameter')} ILIKE %s",
             f"{_trim_num_sql('ori.inner_diameter')} ILIKE %s",
             f"{_trim_num_sql('ori.outer_diameter')} ILIKE %s",
             f"{_trim_num_sql('ori.cross_section')} ILIKE %s",
+            f"{_trim_num_sql('ab.length')} ILIKE %s",
+            f"{_trim_num_sql('ab.width')} ILIKE %s",
         ]
         clauses.append("(" + " OR ".join(search_exprs) + ")")
         params.extend([like] * len(search_exprs))
@@ -387,22 +403,27 @@ def build_inventory_filter_sql(filters: dict) -> tuple[str, list]:
     # Mechanical dimension numeric exact & range filters (mm)
     _add_mm_range_clauses(
         clauses, params,
-        "COALESCE(sp.diameter, sc.diameter, nu.diameter, wa.diameter)",
+        "COALESCE(sp.diameter, sc.diameter, nu.diameter)",
         filters, "diameter", "diameter",
     )
     _add_mm_range_clauses(
         clauses, params,
-        "COALESCE(sp.length, sc.length)",
+        "COALESCE(sp.length, sc.length, ab.length)",
         filters, "length", "length",
     )
     _add_mm_range_clauses(
         clauses, params,
-        "ori.inner_diameter",
+        "ab.width",
+        filters, "width", "width",
+    )
+    _add_mm_range_clauses(
+        clauses, params,
+        "COALESCE(wa.inner_diameter, ori.inner_diameter)",
         filters, "inner_diameter", "inner_diameter",
     )
     _add_mm_range_clauses(
         clauses, params,
-        "ori.outer_diameter",
+        "COALESCE(wa.outer_diameter, ori.outer_diameter)",
         filters, "outer_diameter", "outer_diameter",
     )
     _add_mm_range_clauses(
@@ -441,16 +462,23 @@ def build_inventory_filter_sql(filters: dict) -> tuple[str, list]:
         elif item_type_raw == "custom_part":
             clauses.append("COALESCE(cp.material, '') ILIKE %s")
             params.append(f"%{material_raw}%")
-        elif item_type_raw in ("spacer", "screw", "nut", "washer", "o_ring"):
-            tbl_alias = {"spacer": "sp", "screw": "sc", "nut": "nu", "washer": "wa", "o_ring": "ori"}[item_type_raw]
+        elif item_type_raw in ("spacer", "screw", "nut", "washer", "o_ring", "angle_bar"):
+            tbl_alias = {
+                "spacer": "sp",
+                "screw": "sc",
+                "nut": "nu",
+                "washer": "wa",
+                "o_ring": "ori",
+                "angle_bar": "ab",
+            }[item_type_raw]
             clauses.append(f"{tbl_alias}.material = %s")
             params.append(mat_enum or material_raw.upper())
         else:
             mech_val = mat_enum or material_raw.upper()
             clauses.append(
-                "(COALESCE(ei.material, '') ILIKE %s OR COALESCE(cp.material, '') ILIKE %s OR sp.material = %s OR sc.material = %s OR nu.material = %s OR wa.material = %s OR ori.material = %s)"
+                "(COALESCE(ei.material, '') ILIKE %s OR COALESCE(cp.material, '') ILIKE %s OR sp.material = %s OR sc.material = %s OR nu.material = %s OR wa.material = %s OR ori.material = %s OR ab.material = %s)"
             )
-            params.extend([f"%{material_raw}%", f"%{material_raw}%", mech_val, mech_val, mech_val, mech_val, mech_val])
+            params.extend([f"%{material_raw}%", f"%{material_raw}%", mech_val, mech_val, mech_val, mech_val, mech_val, mech_val])
 
     # Shared inventory stock & cost filters
     min_qty_raw = clean_text(filters.get("min_quantity"))
@@ -895,7 +923,7 @@ def _extract_raw_specs_from_payload(data: dict) -> dict:
         merged.update(nested)
     spec_keys = {
         "model", "package_size", "size", "mounting_type", "voltage", "material",
-        "diameter", "length", "spacer_type", "head_type", "drive_type",
+        "diameter", "length", "width", "spacer_type", "head_type", "drive_type",
         "washer_type", "inner_diameter", "outer_diameter", "name",
     }
     for key in spec_keys:

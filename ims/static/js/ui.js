@@ -62,6 +62,9 @@ export function translateServerError(msg) {
   if (/Selected role does not exist/i.test(text)) {
     return "نقش کاربری انتخاب‌شده یافت نشد.";
   }
+  if (/Washer outer diameter .* strictly greater than inner diameter/i.test(text) || /chk_washer_outer_gt_inner/i.test(text)) {
+    return "قطر خارجی واشر باید اکیداً بزرگ‌تر از قطر داخلی آن باشد.";
+  }
   if (/outer diameter .* strictly greater than inner diameter/i.test(text) || /chk_o_ring_outer_gt_inner/i.test(text)) {
     return "قطر خارجی اورینگ باید اکیداً بزرگ‌تر از قطر داخلی آن باشد.";
   }
