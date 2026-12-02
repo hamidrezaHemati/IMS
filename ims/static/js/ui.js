@@ -59,8 +59,20 @@ export function translateServerError(msg) {
   if (/Admin access is required/i.test(text)) {
     return "این عملیات فقط برای مدیر سیستم (ادمین) مجاز است.";
   }
+  if (/Excel export is not permitted for your role/i.test(text)) {
+    return "دریافت خروجی اکسل برای نقش کاربری شما مجاز نیست.";
+  }
+  if (/do not have permission to perform this action/i.test(text)) {
+    return "شما مجوز انجام این عملیات را ندارید.";
+  }
+  if (/cannot remove the admin role from your own account/i.test(text)) {
+    return "امکان حذف نقش مدیر سیستم از حساب کاربری خودتان وجود ندارد.";
+  }
   if (/Selected role does not exist/i.test(text)) {
     return "نقش کاربری انتخاب‌شده یافت نشد.";
+  }
+  if (/Washer outer diameter .* strictly greater than inner diameter/i.test(text) || /chk_washer_outer_gt_inner/i.test(text)) {
+    return "قطر خارجی واشر باید اکیداً بزرگ‌تر از قطر داخلی آن باشد.";
   }
   if (/outer diameter .* strictly greater than inner diameter/i.test(text) || /chk_o_ring_outer_gt_inner/i.test(text)) {
     return "قطر خارجی اورینگ باید اکیداً بزرگ‌تر از قطر داخلی آن باشد.";
@@ -147,11 +159,39 @@ export function isCurrentUserAdmin() {
   return document.body && document.body.dataset.isAdmin === "true";
 }
 
+export function canExportExcel() {
+  if (!document.body || document.body.dataset.canExportExcel === undefined) {
+    return isCurrentUserAdmin();
+  }
+  return document.body.dataset.canExportExcel === "true";
+}
+
+export function canManageCategories() {
+  if (!document.body || document.body.dataset.canManageCategories === undefined) {
+    return isCurrentUserAdmin();
+  }
+  return document.body.dataset.canManageCategories === "true";
+}
+
+export function isOwnTransactionsOnly() {
+  return Boolean(document.body && document.body.dataset.ownTxOnly === "true");
+}
+
 export function roleLabel(roleName) {
   const key = String(roleName || "").toLowerCase();
   if (key === "admin") return "مدیر سیستم";
+  if (key === "warehouse_manager") return "مدیر انبار";
+  if (key === "accountant") return "حسابدار";
   if (key === "employee") return "کارمند";
   return roleName || "نامشخص";
+}
+
+export function roleBadgeClass(roleName) {
+  const key = String(roleName || "").toLowerCase();
+  if (key === "admin") return "badge-success";
+  if (key === "warehouse_manager") return "badge-info";
+  if (key === "accountant") return "badge-warning";
+  return "badge-neutral";
 }
 
 export function fmtQty(val) {
@@ -601,7 +641,7 @@ export async function openItemDetailModal(itemId) {
       }
 
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
-        <h4 style="font-size:0.95rem;">تاریخچه گردش‌های اخیر قطعه</h4>
+        <h4 style="font-size:0.95rem;">${isOwnTransactionsOnly() ? "تاریخچه گردش‌های ثبت‌شده شما برای این قطعه" : "تاریخچه گردش‌های اخیر قطعه"}</h4>
         <a class="btn btn-sm btn-primary" href="/transactions/new?item_code=${encodeURIComponent(item.item_code)}">
           ثبت تراکنش برای این قطعه
         </a>
@@ -626,7 +666,7 @@ export async function openItemDetailModal(itemId) {
                  <tbody>${txRows}</tbody>
                </table>
              </div>`
-          : `<div class="empty-state">هنوز هیچ تراکنشی برای این قطعه ثبت نشده است.</div>`
+          : `<div class="empty-state">${isOwnTransactionsOnly() ? "هنوز تراکنشی توسط شما برای این قطعه ثبت نشده است." : "هنوز هیچ تراکنشی برای این قطعه ثبت نشده است."}</div>`
       }
     `;
 

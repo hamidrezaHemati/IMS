@@ -16,6 +16,7 @@ SPEC_TYPES_ORDER = (
     "spacer",
     "washer",
     "o_ring",
+    "angle_bar",
     "custom_part",
     "assembled_item",
 )
@@ -105,10 +106,23 @@ _MECHANICAL_LEAF_MAP = {
     "او-رینگ": "o_ring",
     "اورینگ‌ها": "o_ring",
     "اورینگ ها": "o_ring",
+    "angle": "angle_bar",
+    "angles": "angle_bar",
+    "angle bar": "angle_bar",
+    "angle bars": "angle_bar",
+    "angle_bar": "angle_bar",
+    "angle bracket": "angle_bar",
+    "angle brackets": "angle_bar",
+    "l-bracket": "angle_bar",
+    "nabshi": "angle_bar",
+    "نبشی": "angle_bar",
+    "نبشی‌ها": "angle_bar",
+    "نبشی ها": "angle_bar",
 }
 
 _MATERIAL_LABELS_FA = {
     "STAINLESS_STEEL": "استیل ضدزنگ (Stainless Steel)",
+    "ALUMINUM": "آلومینیوم (Aluminum)",
     "PLASTIC": "پلاستیک (Plastic)",
     "BLACK": "مشکی (Black)",
     "WHITE": "سفید / گالوانیزه (White)",
@@ -129,6 +143,17 @@ _MATERIAL_SYNONYMS = {
     "استیل ضد زنگ": "STAINLESS_STEEL",
     "استنلس": "STAINLESS_STEEL",
     "استنلس استیل": "STAINLESS_STEEL",
+    "aluminum": "ALUMINUM",
+    "aluminium": "ALUMINUM",
+    "al": "ALUMINUM",
+    "آلومینیوم": "ALUMINUM",
+    "آلمینیوم": "ALUMINUM",
+    "الومینیوم": "ALUMINUM",
+    "المینیوم": "ALUMINUM",
+    "آلومینیومی": "ALUMINUM",
+    "آلمینیومی": "ALUMINUM",
+    "الومینیومی": "ALUMINUM",
+    "المینیومی": "ALUMINUM",
     "plastic": "PLASTIC",
     "nylon": "PLASTIC",
     "پلاستیک": "PLASTIC",
@@ -215,6 +240,12 @@ _SCREW_HEAD_SYNONYMS = {
     "مغزی": "مغزی",
     "set": "مغزی",
     "grub": "مغزی",
+    "شش ضلعی": "شش ضلعی",
+    "شش گوش": "شش ضلعی",
+    "hex": "شش ضلعی",
+    "hexagon": "شش ضلعی",
+    "hexagonal": "شش ضلعی",
+    "hex head": "شش ضلعی",
 }
 
 _SCREW_DRIVE_SYNONYMS = {
@@ -357,6 +388,7 @@ SPEC_DEFINITIONS: dict[str, dict] = {
                     _opt("آلنی", "آلنی", "آلنی"),
                     _opt("قارچی", "قارچی", "قارچی"),
                     _opt("مغزی", "مغزی", "مغزی"),
+                    _opt("شش ضلعی", "شش ضلعی", "شش ضلعی"),
                 ],
                 "excel_header": "Head Type",
                 "excel_aliases": ("head_type", "head type", "head"),
@@ -478,14 +510,24 @@ SPEC_DEFINITIONS: dict[str, dict] = {
         "label_en": "Washers",
         "fields": [
             {
-                "name": "diameter",
-                "label_fa": "قطر",
-                "label_en": "Diameter",
+                "name": "inner_diameter",
+                "label_fa": "قطر داخلی",
+                "label_en": "Inner Diameter",
                 "kind": "mm",
                 "unit": "mm",
                 "required": True,
-                "excel_header": "Diameter (mm)",
-                "excel_aliases": ("diameter", "diameter (mm)", "dia", "d"),
+                "excel_header": "Inner Diameter (mm)",
+                "excel_aliases": ("inner_diameter", "inner diameter", "inner diameter (mm)", "id", "d_in", "قطر داخلی", "قطر داخلی (mm)"),
+            },
+            {
+                "name": "outer_diameter",
+                "label_fa": "قطر خارجی",
+                "label_en": "Outer Diameter",
+                "kind": "mm",
+                "unit": "mm",
+                "required": True,
+                "excel_header": "Outer Diameter (mm)",
+                "excel_aliases": ("outer_diameter", "outer diameter", "outer diameter (mm)", "od", "d_out", "قطر خارجی", "قطر خارجی (mm)"),
             },
             {
                 "name": "washer_type",
@@ -498,7 +540,7 @@ SPEC_DEFINITIONS: dict[str, dict] = {
                     _opt("SPRING", "فنری (SPRING)", "SPRING"),
                 ],
                 "excel_header": "Washer Type",
-                "excel_aliases": ("washer_type", "washer type", "type"),
+                "excel_aliases": ("washer_type", "washer type", "type", "نوع واشر"),
             },
             {
                 "name": "material",
@@ -513,7 +555,7 @@ SPEC_DEFINITIONS: dict[str, dict] = {
                     _opt("PAPER", _MATERIAL_LABELS_FA["PAPER"], "PAPER"),
                 ],
                 "excel_header": "Material",
-                "excel_aliases": ("material",),
+                "excel_aliases": ("material", "جنس", "متریال"),
             },
         ],
     },
@@ -534,7 +576,7 @@ SPEC_DEFINITIONS: dict[str, dict] = {
                 "unit": "mm",
                 "required": True,
                 "excel_header": "Inner Diameter (mm)",
-                "excel_aliases": ("inner_diameter", "inner diameter", "inner diameter (mm)", "id", "d_in"),
+                "excel_aliases": ("inner_diameter", "inner diameter", "inner diameter (mm)", "id", "d_in", "قطر داخلی", "قطر داخلی (mm)"),
             },
             {
                 "name": "outer_diameter",
@@ -544,7 +586,7 @@ SPEC_DEFINITIONS: dict[str, dict] = {
                 "unit": "mm",
                 "required": True,
                 "excel_header": "Outer Diameter (mm)",
-                "excel_aliases": ("outer_diameter", "outer diameter", "outer diameter (mm)", "od", "d_out"),
+                "excel_aliases": ("outer_diameter", "outer diameter", "outer diameter (mm)", "od", "d_out", "قطر خارجی", "قطر خارجی (mm)"),
             },
             {
                 "name": "cross_section",
@@ -570,6 +612,51 @@ SPEC_DEFINITIONS: dict[str, dict] = {
                 ],
                 "excel_header": "Material",
                 "excel_aliases": ("material",),
+            },
+        ],
+    },
+    "angle_bar": {
+        "key": "angle_bar",
+        "table": "angle_bar",
+        "root_category": "Mechanical",
+        "default_subcategory": "Angle Bar",
+        "sheet_name": "Angle Bars",
+        "label_fa": "نبشی",
+        "label_en": "Angle Bars",
+        "fields": [
+            {
+                "name": "length",
+                "label_fa": "طول",
+                "label_en": "Length",
+                "kind": "mm",
+                "unit": "mm",
+                "required": True,
+                "excel_header": "Length (mm)",
+                "excel_aliases": ("length", "length (mm)", "len", "l", "طول", "طول (mm)"),
+            },
+            {
+                "name": "width",
+                "label_fa": "عرض",
+                "label_en": "Width",
+                "kind": "mm",
+                "unit": "mm",
+                "required": True,
+                "excel_header": "Width (mm)",
+                "excel_aliases": ("width", "width (mm)", "w", "عرض", "عرض (mm)"),
+            },
+            {
+                "name": "material",
+                "label_fa": "جنس / متریال",
+                "label_en": "Material",
+                "kind": "enum",
+                "required": False,
+                "options": [
+                    _opt("ALUMINUM", _MATERIAL_LABELS_FA["ALUMINUM"], "ALUMINUM"),
+                    _opt("IRON", _MATERIAL_LABELS_FA["IRON"], "IRON"),
+                    _opt("PLASTIC", _MATERIAL_LABELS_FA["PLASTIC"], "PLASTIC"),
+                ],
+                "excel_header": "Material",
+                "excel_aliases": ("material", "جنس", "متریال"),
             },
         ],
     },
@@ -744,11 +831,12 @@ def validate_specs(spec_type: str, raw_specs: dict | None) -> dict:
             else:
                 cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, {})
 
-    if spec_type == "o_ring":
+    if spec_type in ("o_ring", "washer"):
         inner_d = cleaned["inner_diameter"]
         outer_d = cleaned["outer_diameter"]
         if outer_d <= inner_d:
-            raise AppError("O-Ring outer diameter (mm) must be strictly greater than inner diameter.")
+            label = "O-Ring" if spec_type == "o_ring" else "Washer"
+            raise AppError(f"{label} outer diameter (mm) must be strictly greater than inner diameter.")
 
     return cleaned
 
@@ -822,8 +910,10 @@ def build_spec_summary(spec_type: str | None, specs: dict | None) -> str:
 
     if spec_type == "washer":
         parts = []
-        if specs.get("diameter") is not None:
-            parts.append(f"قطر {format_mm(specs['diameter'])} mm")
+        if specs.get("inner_diameter") is not None and specs.get("outer_diameter") is not None:
+            parts.append(
+                f"داخلی {format_mm(specs['inner_diameter'])} × خارجی {format_mm(specs['outer_diameter'])} mm"
+            )
         if specs.get("washer_type"):
             parts.append(_option_label_fa("washer", "washer_type", specs["washer_type"]))
         if specs.get("material"):
@@ -839,6 +929,14 @@ def build_spec_summary(spec_type: str | None, specs: dict | None) -> str:
             parts.append(f"{dim_text} mm")
         if specs.get("material"):
             parts.append(_option_label_fa("o_ring", "material", specs["material"]))
+        return " • ".join(parts) or "—"
+
+    if spec_type == "angle_bar":
+        parts = []
+        if specs.get("length") is not None and specs.get("width") is not None:
+            parts.append(f"طول {format_mm(specs['length'])} × عرض {format_mm(specs['width'])} mm")
+        if specs.get("material"):
+            parts.append(_option_label_fa("angle_bar", "material", specs["material"]))
         return " • ".join(parts) or "—"
 
     if spec_type == "custom_part":

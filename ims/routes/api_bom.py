@@ -2,7 +2,7 @@
 
 import json
 from flask import Blueprint, current_app, jsonify, make_response, request
-from ims.auth import login_required
+from ims.auth import excel_export_required, login_required
 from ims.jalali import format_jalali_filename_stamp
 from ims.services import bom_service
 from ims.utils import save_uploaded_xlsx
@@ -61,7 +61,7 @@ def calculate_bom():
 
 
 @bp.post("/export")
-@login_required
+@excel_export_required
 def export_bom():
     data = request.get_json(silent=True) or {}
     analysis = bom_service.calculate_bom(

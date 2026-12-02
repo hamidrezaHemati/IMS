@@ -1,12 +1,14 @@
 import { apiFetch } from "../api.js";
-import { escapeHtml, fmtDate, fmtQty, roleLabel, toast } from "../ui.js";
+import { escapeHtml, fmtDate, fmtQty, roleBadgeClass, roleLabel, toast } from "../ui.js";
+
+let cachedRoles = [];
 
 async function loadRoles() {
   const roleSel = document.getElementById("u-role");
   try {
     const data = await apiFetch("/api/roles");
-    const roles = data.roles || [];
-    roleSel.innerHTML = roles
+    cachedRoles = data.roles || [];
+    roleSel.innerHTML = cachedRoles
       .map(
         (r) =>
           `<option value="${r.id}" ${
@@ -23,17 +25,34 @@ async function loadUsers() {
   const tbody = document.getElementById("users-tbody");
   const currentUserName = document.body?.dataset?.userName || "";
   try {
+    if (!cachedRoles.length) {
+      await loadRoles();
+    }
     const data = await apiFetch("/api/users");
     const users = data.users || [];
     tbody.innerHTML = users
       .map((u) => {
-        const isAdmin = String(u.role_name || "").toLowerCase() === "admin";
-        const badgeCls = isAdmin ? "badge-success" : "badge-neutral";
+        const badgeCls = roleBadgeClass(u.role_name);
         const active = u.is_active !== false;
         const statusBadge = active
           ? `<span class="badge badge-success">فعال</span>`
           : `<span class="badge badge-danger">مسدودشده</span>`;
         const isSelf = currentUserName && u.user_name === currentUserName;
+        const roleSelectHtml = isSelf
+          ? `<span class="badge ${badgeCls}">${escapeHtml(roleLabel(u.role_name))}</span>`
+          : `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+               <span class="badge ${badgeCls}">${escapeHtml(roleLabel(u.role_name))}</span>
+               <select class="select" style="width:auto;min-height:30px;padding:2px 8px;font-size:0.8rem;" data-role-user-id="${u.id}" aria-label="تغییر نقش کاربر">
+                 ${cachedRoles
+                   .map(
+                     (r) =>
+                       `<option value="${r.id}" ${
+                         Number(r.id) === Number(u.role_id) ? "selected" : ""
+                       }>${escapeHtml(roleLabel(r.name))}</option>`
+                   )
+                   .join("")}
+               </select>
+             </div>`;
         const actionBtn = isSelf
           ? `<span class="text-muted">—</span>`
           : `<button type="button" class="btn btn-sm" data-toggle-user-id="${u.id}" data-next-active="${!active}">${
@@ -44,7 +63,7 @@ async function loadUsers() {
         <td class="num">${u.id}</td>
         <td><strong>${escapeHtml(u.first_name)} ${escapeHtml(u.last_name)}</strong></td>
         <td class="mono">@${escapeHtml(u.user_name)}</td>
-        <td><span class="badge ${badgeCls}">${escapeHtml(roleLabel(u.role_name))}</span></td>
+        <td>${roleSelectHtml}</td>
         <td>${statusBadge}</td>
         <td class="text-right num">${fmtQty(u.transaction_count)}</td>
         <td class="text-muted ltr">${escapeHtml(fmtDate(u.created_at_jalali || u.created_at))}</td>
@@ -52,6 +71,24 @@ async function loadUsers() {
       </tr>`;
       })
       .join("");
+
+    tbody.querySelectorAll("[data-role-user-id]").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        const uid = Number(sel.dataset.roleUserId);
+        const nextRoleId = Number(sel.value);
+        try {
+          await apiFetch(`/api/users/${uid}/role`, {
+            method: "PATCH",
+            body: { role_id: nextRoleId },
+          });
+          toast("نقش کاربر به‌روزرسانی شد.", "success");
+          await loadUsers();
+        } catch (err) {
+          toast(err.message, "error");
+          await loadUsers();
+        }
+      });
+    });
 
     tbody.querySelectorAll("[data-toggle-user-id]").forEach((btn) => {
       btn.addEventListener("click", async () => {

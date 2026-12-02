@@ -198,7 +198,7 @@ class IMSEndToEndTestCase(unittest.TestCase):
         roles_resp = self.client.get("/api/roles")
         self.assertEqual(roles_resp.status_code, 200)
         role_names = {r["name"] for r in roles_resp.get_json()["roles"]}
-        self.assertEqual(role_names, {"admin", "employee"})
+        self.assertEqual(role_names, {"admin", "warehouse_manager", "accountant", "employee"})
 
         created = self.client.post(
             "/api/users",
@@ -294,6 +294,7 @@ class IMSEndToEndTestCase(unittest.TestCase):
                 "spacer",
                 "washer",
                 "o_ring",
+                "angle_bar",
                 "custom_part",
                 "assembled_item",
             ],
@@ -305,14 +306,26 @@ class IMSEndToEndTestCase(unittest.TestCase):
         screw_fields = {f["name"]: f for f in schema["types"]["screw"]["fields"]}
         self.assertEqual(
             [o["value"] for o in screw_fields["head_type"]["options"]],
-            ["سرخزینه", "آلنی", "قارچی", "مغزی"],
+            ["سرخزینه", "آلنی", "قارچی", "مغزی", "شش ضلعی"],
         )
         self.assertEqual(
             [o["value"] for o in screw_fields["drive_type"]["options"]],
             ["چهارسو", "آلنی"],
         )
 
-        # Download & verify all 6 Excel templates
+        washer_fields = {f["name"]: f for f in schema["types"]["washer"]["fields"]}
+        self.assertIn("inner_diameter", washer_fields)
+        self.assertIn("outer_diameter", washer_fields)
+        self.assertNotIn("diameter", washer_fields)
+
+        angle_fields = {f["name"]: f for f in schema["types"]["angle_bar"]["fields"]}
+        self.assertEqual(list(angle_fields.keys()), ["length", "width", "material"])
+        self.assertEqual(
+            [o["value"] for o in angle_fields["material"]["options"]],
+            ["ALUMINUM", "IRON", "PLASTIC"],
+        )
+
+        # Download & verify all Excel templates
         for item_type in schema["order"]:
             tpl = self.client.get(f"/api/import/template/{item_type}")
             self.assertEqual(tpl.status_code, 200, f"Template failed for {item_type}")
@@ -321,10 +334,18 @@ class IMSEndToEndTestCase(unittest.TestCase):
             headers = [c.value for c in wb.active[1]]
             if item_type == "electronic_item":
                 self.assertIn("package_size", headers)
+            elif item_type == "washer":
+                self.assertNotIn("diameter", headers)
+                self.assertIn("inner_diameter", headers)
+                self.assertIn("outer_diameter", headers)
             elif item_type == "o_ring":
                 self.assertNotIn("cross_section", headers)
                 self.assertIn("inner_diameter", headers)
                 self.assertIn("outer_diameter", headers)
+            elif item_type == "angle_bar":
+                self.assertIn("length", headers)
+                self.assertIn("width", headers)
+                self.assertIn("material", headers)
 
         # 1) Electronic import (9 valid rows + 1 invalid mounting 'SM', verifying custom column mapping)
         elec_wb_buf = _make_xlsx_bytes(
@@ -479,10 +500,15 @@ class IMSEndToEndTestCase(unittest.TestCase):
         self.assertEqual(self._upload_and_import_type("spacer", spacer_xlsx, "spacers.xlsx")["summary"]["created_items"], 1)
 
         washer_xlsx = _make_xlsx_bytes(
-            ["item_code", "diameter", "material", "washer_type", "location", "quantity", "price"],
-            [["IMP-WSH-1", 5, "STAINLESS_STEEL", "SPRING", "M4", 150, 4000]],
+            ["item_code", "inner_diameter", "outer_diameter", "material", "washer_type", "location", "quantity", "price"],
+            [
+                ["IMP-WSH-1", 5, 10, "STAINLESS_STEEL", "SPRING", "M4", 150, 4000],
+                ["IMP-WSH-BAD", 10, 5, "IRON", "PLAIN", "M4", 20, 2000],
+            ],
         )
-        self.assertEqual(self._upload_and_import_type("washer", washer_xlsx, "washers.xlsx")["summary"]["created_items"], 1)
+        conf_wsh_imp = self._upload_and_import_type("washer", washer_xlsx, "washers.xlsx")
+        self.assertEqual(conf_wsh_imp["summary"]["created_items"], 1)
+        self.assertEqual(conf_wsh_imp["summary"]["failed_rows"], 1)
 
         oring_xlsx = _make_xlsx_bytes(
             ["item_code", "inner_diameter", "outer_diameter", "material", "location", "quantity", "price"],
@@ -997,8 +1023,19 @@ class IMSEndToEndTestCase(unittest.TestCase):
             self.assertNotIn('href="/users"', dash_html)
             self.assertIn('href="/settings"', dash_html)
             self.assertEqual(emp.get("/reports").status_code, 200)
-            self.assertEqual(emp.get("/api/export/inventory").status_code, 200)
+            self.assertEqual(emp.get("/api/export/inventory").status_code, 403)
+            self.assertEqual(emp.get("/api/export/transactions").status_code, 403)
+            self.assertEqual(emp.post("/api/bom/export", json={}).status_code, 403)
+            self.assertEqual(emp.get("/api/items/assembly-bom-template").status_code, 403)
+            self.assertEqual(emp.get("/api/users").status_code, 403)
             self.assertEqual(emp.get("/api/items/spec-schema").status_code, 200)
+
+            emp_tx_html = emp.get("/transactions").get_data(as_text=True)
+            self.assertNotIn("h-dl-all-btn", emp_tx_html)
+            self.assertNotIn("tx-export-btn", emp_tx_html)
+            emp_rep_html = emp.get("/reports").get_data(as_text=True)
+            self.assertNotIn("r-dl-inv", emp_rep_html)
+            self.assertNotIn("ex-inv-dl-btn", emp_rep_html)
 
             elec_id = self._get_category_by_path("Electronic")["id"]
             cat_add = emp.post("/api/categories", json={"name": "EmpCreatedSub", "parent_id": elec_id})
@@ -1044,8 +1081,14 @@ class IMSEndToEndTestCase(unittest.TestCase):
         self.assertNotIn(("item", "model"), cols)
         self.assertEqual(cols[("o_ring", "cross_section")]["is_generated"], "ALWAYS")
         self.assertEqual(cols[("inventory_transaction", "created_at_jalali")]["is_nullable"], "NO")
+        self.assertIn(("washer", "inner_diameter"), cols)
+        self.assertIn(("washer", "outer_diameter"), cols)
+        self.assertNotIn(("washer", "diameter"), cols)
+        self.assertIn(("angle_bar", "length"), cols)
+        self.assertIn(("angle_bar", "width"), cols)
+        self.assertIn(("angle_bar", "material"), cols)
 
-        for tbl in ("electronic_item", "spacer", "screw", "nut", "washer", "o_ring"):
+        for tbl in ("electronic_item", "spacer", "screw", "nut", "washer", "o_ring", "angle_bar"):
             self.assertTrue(any(t == tbl for t, _ in cols))
 
         self.assertEqual(gregorian_to_jalali(2025, 3, 20), (1403, 12, 30))
@@ -1151,15 +1194,17 @@ class IMSEndToEndTestCase(unittest.TestCase):
         self.assertEqual(mix_scr_item["item_type"], "screw")
         self.assertEqual(mix_scr_item["specs"]["material"], "BLACK")
 
-        # 2) Import Washers using Persian ("مکانیک" > "واشر") and Persian enum values
+        # 2) Import Washers using Persian ("مکانیک" > "واشر") and Persian headers/enum values
         fa_washer_xlsx = _make_xlsx_bytes(
-            ["item_code", "category", "sub_category", "diameter", "washer_type", "material", "location", "quantity", "price"],
-            [["FA-WSH-1", "مکانیک", "واشر", 5, "فنری", "استیل", "P-4", 120, 4500]],
+            ["item_code", "category", "sub_category", "قطر داخلی", "قطر خارجی", "washer_type", "material", "location", "quantity", "price"],
+            [["FA-WSH-1", "مکانیک", "واشر", 5, 12, "فنری", "استیل", "P-4", 120, 4500]],
         )
         conf_wsh = self._upload_and_import_type("washer", fa_washer_xlsx, "fa_washers.xlsx")
         self.assertEqual(conf_wsh["summary"]["created_items"], 1, conf_wsh)
         wsh_item = self.client.get("/api/items?item_code=FA-WSH-1").get_json()["items"][0]
         self.assertEqual(wsh_item["category_path"], "مکانیک > واشر")
+        self.assertAlmostEqual(float(wsh_item["specs"]["inner_diameter"]), 5.0)
+        self.assertAlmostEqual(float(wsh_item["specs"]["outer_diameter"]), 12.0)
         self.assertEqual(wsh_item["specs"]["washer_type"], "SPRING")
         self.assertEqual(wsh_item["specs"]["material"], "STAINLESS_STEEL")
 
@@ -1919,9 +1964,8 @@ class IMSEndToEndTestCase(unittest.TestCase):
             ali_client2.post("/api/auth/login", json={"user_name": "ali_sec", "password": "AliPass123"}).status_code,
             200,
         )
-        # Non-admin GET /api/users does not leak role_name or transaction_count
-        emp_users = ali_client1.get("/api/users").get_json()["users"]
-        self.assertNotIn("transaction_count", emp_users[0])
+        # Employee is blocked from accessing user directory (/api/users)
+        self.assertEqual(ali_client1.get("/api/users").status_code, 403)
 
         # Ali changes password in client1 -> client2 session invalidated (401) via token_version bump!
         chg = ali_client1.put(
@@ -2187,6 +2231,378 @@ class IMSEndToEndTestCase(unittest.TestCase):
         self.assertEqual(nginx_compose["name"], "ims-proxy")
         self.assertEqual(nginx_compose["services"]["nginx"]["ports"], ["80:80", "443:443"])
         self.assertTrue(nginx_compose["networks"]["ims_proxy"].get("external"))
+
+    def test_16_hex_screw_washer_inner_outer_and_angle_bar(self):
+        self.login_admin()
+
+        # 1) Screw with new head_type = 'شش ضلعی' (including ZWNJ normalization & filter)
+        cat_screw = self._get_category_by_path("Mechanical > Screw")["id"]
+        hex_scr_resp = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "SCR-HEX-M6X20",
+                "category_id": cat_screw,
+                "location": "M1-HEX",
+                "specs": {
+                    "diameter": 6,
+                    "length": 20,
+                    "material": "STAINLESS_STEEL",
+                    "head_type": "شش‌ضلعی",
+                    "drive_type": "آلنی",
+                },
+            },
+        )
+        self.assertEqual(hex_scr_resp.status_code, 201, hex_scr_resp.get_data(as_text=True))
+        hex_scr = hex_scr_resp.get_json()["item"]
+        self.assertEqual(hex_scr["specs"]["head_type"], "شش ضلعی")
+        self.assertIn("سر شش ضلعی", hex_scr["spec_summary"])
+
+        hex_filtered = self.client.get("/api/items?item_type=screw&head_type=شش ضلعی").get_json()
+        self.assertEqual([i["item_code"] for i in hex_filtered["items"]], ["SCR-HEX-M6X20"])
+
+        # 2) Washer with inner_diameter & outer_diameter: validation, CRUD, range filter, and Excel export
+        cat_washer = self._get_category_by_path("Mechanical > Washer")["id"]
+        bad_wsh = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "WSH-BAD-1",
+                "category_id": cat_washer,
+                "location": "M4-02",
+                "specs": {
+                    "inner_diameter": 8,
+                    "outer_diameter": 8,
+                    "washer_type": "PLAIN",
+                    "material": "IRON",
+                },
+            },
+        )
+        self.assertEqual(bad_wsh.status_code, 400)
+        self.assertIn("strictly greater than inner diameter", bad_wsh.get_json()["error"])
+
+        ok_wsh_resp = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "WSH-6.4X18",
+                "category_id": cat_washer,
+                "location": "M4-03",
+                "specs": {
+                    "inner_diameter": 6.4,
+                    "outer_diameter": 18,
+                    "washer_type": "PLAIN",
+                    "material": "IRON",
+                },
+            },
+        )
+        self.assertEqual(ok_wsh_resp.status_code, 201, ok_wsh_resp.get_data(as_text=True))
+        ok_wsh = ok_wsh_resp.get_json()["item"]
+        self.assertAlmostEqual(float(ok_wsh["specs"]["inner_diameter"]), 6.4)
+        self.assertAlmostEqual(float(ok_wsh["specs"]["outer_diameter"]), 18.0)
+        self.assertIn("داخلی 6.4 × خارجی 18 mm", ok_wsh["spec_summary"])
+
+        wsh_filtered = self.client.get(
+            "/api/items?item_type=washer&min_inner_diameter=6&max_outer_diameter=20"
+        ).get_json()
+        self.assertEqual([i["item_code"] for i in wsh_filtered["items"]], ["WSH-6.4X18"])
+
+        exp_washer = self.client.get("/api/export/inventory?item_type=washer")
+        self.assertEqual(exp_washer.status_code, 200)
+        wb_wsh = load_workbook(BytesIO(exp_washer.data))
+        wsh_headers = [c.value for c in wb_wsh["Washers"][1]]
+        self.assertIn("Inner Diameter (mm)", wsh_headers)
+        self.assertIn("Outer Diameter (mm)", wsh_headers)
+        self.assertNotIn("Diameter (mm)", wsh_headers)
+
+        # 3) Angle Bar ('نبشی') subcategory under Mechanical: category auto-detection, CRUD, Persian 'آلمینیوم' spelling,
+        # invalid material rejection, Excel import/export, and PostgreSQL trigger protection.
+        mech_fa_root = self._get_category_by_path("مکانیک")["id"]
+        nabshi_cat_resp = self.client.post(
+            "/api/categories",
+            json={"name": "نبشی", "parent_id": mech_fa_root},
+        )
+        self.assertEqual(nabshi_cat_resp.status_code, 201, nabshi_cat_resp.get_data(as_text=True))
+        nabshi_cat = nabshi_cat_resp.get_json()["category"]
+        self.assertEqual(nabshi_cat["spec_type"], "angle_bar")
+
+        ang_al_resp = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "ANG-AL-150X40",
+                "category_id": nabshi_cat["id"],
+                "location": "M6-01",
+                "specs": {
+                    "length": 150,
+                    "width": 40,
+                    "material": "آلمینیوم",
+                },
+            },
+        )
+        self.assertEqual(ang_al_resp.status_code, 201, ang_al_resp.get_data(as_text=True))
+        ang_al = ang_al_resp.get_json()["item"]
+        self.assertEqual(ang_al["item_type"], "angle_bar")
+        self.assertEqual(ang_al["item_type_label_fa"], "نبشی")
+        self.assertAlmostEqual(float(ang_al["specs"]["length"]), 150.0)
+        self.assertAlmostEqual(float(ang_al["specs"]["width"]), 40.0)
+        self.assertEqual(ang_al["specs"]["material"], "ALUMINUM")
+        self.assertIn("طول 150 × عرض 40 mm", ang_al["spec_summary"])
+
+        # Disallow materials outside ('ALUMINUM', 'IRON', 'PLASTIC') on angle_bar
+        bad_ang_mat = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "ANG-BAD-MAT",
+                "category_id": nabshi_cat["id"],
+                "location": "M6-02",
+                "specs": {
+                    "length": 100,
+                    "width": 25,
+                    "material": "STAINLESS_STEEL",
+                },
+            },
+        )
+        self.assertEqual(bad_ang_mat.status_code, 400)
+
+        # Import Iron & Plastic angle bars via Excel with Persian column headers
+        ang_xlsx = _make_xlsx_bytes(
+            ["کد قطعه", "دسته بندی", "زیر دسته", "طول", "عرض", "جنس", "محل نگهداری", "تعداد", "قیمت"],
+            [
+                ["ANG-FE-200X50", "مکانیک", "نبشی", 200, 50, "آهن", "M6-03", 30, 120000],
+                ["ANG-PL-80X20", "مکانیک", "نبشی", 80, 20, "پلاستیک", "M6-04", 60, 45000],
+            ],
+        )
+        conf_ang = self._upload_and_import_type("angle_bar", ang_xlsx, "angle_bars.xlsx")
+        self.assertEqual(conf_ang["summary"]["created_items"], 2, conf_ang)
+        self.assertEqual(conf_ang["summary"]["failed_rows"], 0)
+
+        # Filter angle_bar by width range and material
+        ang_filtered = self.client.get(
+            "/api/items?item_type=angle_bar&min_width=35&max_width=45&material=ALUMINUM"
+        ).get_json()
+        self.assertEqual([i["item_code"] for i in ang_filtered["items"]], ["ANG-AL-150X40"])
+
+        # Export Angle Bars worksheet and verify columns
+        exp_ang = self.client.get("/api/export/inventory?item_type=angle_bar")
+        self.assertEqual(exp_ang.status_code, 200)
+        wb_ang = load_workbook(BytesIO(exp_ang.data))
+        self.assertIn("Angle Bars", wb_ang.sheetnames)
+        ang_headers = [c.value for c in wb_ang["Angle Bars"][1]]
+        self.assertIn("Length (mm)", ang_headers)
+        self.assertIn("Width (mm)", ang_headers)
+        self.assertIn("Material", ang_headers)
+
+        # PostgreSQL trigger blocks inserting angle_bar spec row onto a screw item
+        db = self.app.extensions["db"]
+        with db.connection() as conn:
+            with conn.cursor() as cur:
+                with self.assertRaises(psycopg2.errors.RaiseException):
+                    cur.execute(
+                        "INSERT INTO angle_bar (item_id, length, width, material) VALUES (%s, 50, 20, 'IRON');",
+                        (hex_scr["id"],),
+                    )
+                conn.rollback()
+
+    def test_17_four_role_rbac_and_own_transaction_isolation(self):
+        self.login_admin()
+
+        # 1) Create accountant, warehouse_manager, and two employees
+        acc_user = self.client.post(
+            "/api/users",
+            json={
+                "first_name": "Mina",
+                "last_name": "Accountant",
+                "user_name": "mina_acc",
+                "password": "PassUser123",
+                "role_name": "accountant",
+            },
+        ).get_json()["user"]
+        self.assertEqual(acc_user["role_name"], "accountant")
+
+        wm_user = self.client.post(
+            "/api/users",
+            json={
+                "first_name": "Reza",
+                "last_name": "Manager",
+                "user_name": "reza_wm",
+                "password": "PassUser123",
+                "role_name": "warehouse_manager",
+            },
+        ).get_json()["user"]
+        self.assertEqual(wm_user["role_name"], "warehouse_manager")
+
+        emp_a = self.client.post(
+            "/api/users",
+            json={
+                "first_name": "Nima",
+                "last_name": "StaffA",
+                "user_name": "nima_emp",
+                "password": "PassUser123",
+                "role_name": "employee",
+            },
+        ).get_json()["user"]
+        emp_b = self.client.post(
+            "/api/users",
+            json={
+                "first_name": "Omid",
+                "last_name": "StaffB",
+                "user_name": "omid_emp",
+                "password": "PassUser123",
+                "role_name": "employee",
+            },
+        ).get_json()["user"]
+
+        # Create a shared item & record OPENING by admin (qty +100)
+        cat_res = self._get_category_by_path("Electronic > Resistor")["id"]
+        shared_item = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "RBAC-SHARED-01",
+                "category_id": cat_res,
+                "location": "R-01",
+                "specs": {"model": "4.7K", "package_size": "0603"},
+            },
+        ).get_json()["item"]
+        sid = shared_item["id"]
+        self.assertEqual(
+            self.client.post(
+                "/api/transactions",
+                json={"item_id": sid, "transaction_type": "OPENING", "quantity": 100, "price": 2000},
+            ).status_code,
+            201,
+        )
+
+        # 2) Employee A records OUT 10, Employee B records OUT 15
+        c_emp_a = self.app.test_client()
+        c_emp_b = self.app.test_client()
+        self.assertEqual(
+            c_emp_a.post("/api/auth/login", json={"user_name": "nima_emp", "password": "PassUser123"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            c_emp_b.post("/api/auth/login", json={"user_name": "omid_emp", "password": "PassUser123"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            c_emp_a.post(
+                "/api/transactions",
+                json={"item_id": sid, "transaction_type": "OUT", "quantity": 10, "description": "Nima withdrawal"},
+            ).status_code,
+            201,
+        )
+        self.assertEqual(
+            c_emp_b.post(
+                "/api/transactions",
+                json={"item_id": sid, "transaction_type": "OUT", "quantity": 15, "description": "Omid withdrawal"},
+            ).status_code,
+            201,
+        )
+
+        # 3) Employee A sees full warehouse stock (100 - 10 - 15 = 75) on inventory & item detail,
+        #    but ONLY sees their own transaction in /api/transactions, dashboard, item detail, and analytics!
+        emp_a_items = c_emp_a.get("/api/items?item_code=RBAC-SHARED-01").get_json()["items"]
+        self.assertEqual(emp_a_items[0]["quantity"], 75)
+
+        # Even if Employee A tries to spoof ?user_id=<emp_b_id>, server enforces user_id = emp_a["id"]
+        emp_a_tx = c_emp_a.get(f"/api/transactions?user_id={emp_b['id']}").get_json()
+        self.assertEqual(emp_a_tx["total"], 1)
+        self.assertTrue(all(t["user_id"] == emp_a["id"] for t in emp_a_tx["transactions"]))
+
+        emp_a_dash = c_emp_a.get("/api/dashboard/summary").get_json()
+        self.assertEqual(emp_a_dash["metrics"]["total_tx_count"], 1)
+        self.assertEqual(emp_a_dash["metrics"]["outgoing_tx_count"], 1)
+        self.assertTrue(all(m["user_name"] == "nima_emp" for m in emp_a_dash["recent_movements"]))
+        self.assertGreater(emp_a_dash["metrics"]["distinct_items"], 5)
+
+        emp_a_detail = c_emp_a.get(f"/api/items/{sid}").get_json()["item"]
+        self.assertEqual(emp_a_detail["quantity"], 75)
+        self.assertEqual(len(emp_a_detail["transactions"]), 1)
+        self.assertEqual(emp_a_detail["transactions"][0]["user_name"], "nima_emp")
+
+        emp_a_analytics = c_emp_a.get("/api/reports/analytics").get_json()
+        total_analytic_tx = sum(r["tx_count"] for r in emp_a_analytics["movement_summary"])
+        self.assertEqual(total_analytic_tx, 1)
+
+        # 4) Verify Accountant and Warehouse Manager have identical full operational & reporting access,
+        #    personal /settings access, and NO access to /users or /api/audit-logs.
+        for uname, expected_role in (("mina_acc", "accountant"), ("reza_wm", "warehouse_manager")):
+            with self.app.test_client() as priv_c:
+                lr = priv_c.post("/api/auth/login", json={"user_name": uname, "password": "PassUser123"})
+                self.assertEqual(lr.status_code, 200)
+                u_info = lr.get_json()["user"]
+                self.assertEqual(u_info["role_name"], expected_role)
+                self.assertFalse(u_info["is_admin"])
+                self.assertTrue(u_info["can_export_excel"])
+                self.assertTrue(u_info["can_import_excel"])
+                self.assertTrue(u_info["can_view_all_transactions"])
+
+                # Allowed operational, Excel import/export, category edit, and personal settings
+                self.assertEqual(priv_c.get("/excel").status_code, 200)
+                self.assertEqual(priv_c.get("/api/import/template/screw").status_code, 200)
+                self.assertEqual(priv_c.get("/api/export/inventory").status_code, 200)
+                self.assertEqual(priv_c.get("/api/export/transactions").status_code, 200)
+                self.assertEqual(priv_c.get("/api/items/assembly-bom-template").status_code, 200)
+                self.assertEqual(priv_c.get("/settings").status_code, 200)
+
+                # Sees ALL 3 transactions (admin + emp_a + emp_b) on RBAC-SHARED-01
+                detail_priv = priv_c.get(f"/api/items/{sid}").get_json()["item"]
+                self.assertEqual(len(detail_priv["transactions"]), 3)
+                tx_priv = priv_c.get(f"/api/transactions?item_id={sid}").get_json()
+                self.assertEqual(tx_priv["total"], 3)
+
+                # GET /api/users works for transaction filter dropdown without leaking admin-only fields
+                u_list_resp = priv_c.get("/api/users")
+                self.assertEqual(u_list_resp.status_code, 200)
+                u_list = u_list_resp.get_json()["users"]
+                self.assertNotIn("transaction_count", u_list[0])
+                self.assertNotIn("role_name", u_list[0])
+
+                # Blocked from user management & security audit logs
+                self.assertEqual(priv_c.get("/users").status_code, 403)
+                self.assertEqual(priv_c.get("/api/audit-logs").status_code, 403)
+                self.assertEqual(
+                    priv_c.post(
+                        "/api/users",
+                        json={
+                            "first_name": "No",
+                            "last_name": "Way",
+                            "user_name": f"blocked_{uname}",
+                            "password": "PassUser123",
+                        },
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    priv_c.patch(f"/api/users/{emp_a['id']}/status", json={"is_active": False}).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    priv_c.patch(f"/api/users/{emp_a['id']}/role", json={"role_name": "admin"}).status_code,
+                    403,
+                )
+
+                dash_priv_html = priv_c.get("/").get_data(as_text=True)
+                self.assertIn('href="/excel"', dash_priv_html)
+                self.assertNotIn('href="/users"', dash_priv_html)
+                self.assertIn('href="/settings"', dash_priv_html)
+
+        # 5) Admin role update invalidates user's old session immediately and applies new role on re-login
+        admin_me = self.client.get("/api/auth/me").get_json()["user"]
+        self.assertEqual(
+            self.client.patch(f"/api/users/{admin_me['id']}/role", json={"role_name": "employee"}).status_code,
+            400,
+        )
+        promote_resp = self.client.patch(
+            f"/api/users/{emp_a['id']}/role",
+            json={"role_name": "warehouse_manager"},
+        )
+        self.assertEqual(promote_resp.status_code, 200)
+        self.assertEqual(promote_resp.get_json()["user"]["role_name"], "warehouse_manager")
+        # Old c_emp_a session is invalidated via token_version bump
+        self.assertEqual(c_emp_a.get("/api/auth/me").status_code, 401)
+        # Re-login grants warehouse_manager Excel export access
+        self.assertEqual(
+            c_emp_a.post("/api/auth/login", json={"user_name": "nima_emp", "password": "PassUser123"}).status_code,
+            200,
+        )
+        self.assertEqual(c_emp_a.get("/api/export/inventory").status_code, 200)
 
 
 if __name__ == "__main__":

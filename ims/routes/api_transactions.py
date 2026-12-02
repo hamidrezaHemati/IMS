@@ -1,7 +1,7 @@
 """Inventory transaction API endpoints (single, cart bulk, and history)."""
 
 from flask import Blueprint, jsonify, request
-from ims.auth import get_current_user, login_required
+from ims.auth import can_view_all_transactions, get_current_user, login_required
 from ims.db import AppError
 from ims.services import transaction_service
 from ims.utils import parse_optional_int
@@ -12,7 +12,10 @@ bp = Blueprint("api_transactions", __name__, url_prefix="/api/transactions")
 @bp.get("")
 @login_required
 def list_transactions():
+    user = get_current_user()
     filters = request.args.to_dict()
+    if not can_view_all_transactions(user):
+        filters["user_id"] = str(user["id"])
     return jsonify(transaction_service.list_transactions(filters, paginate=True))
 
 

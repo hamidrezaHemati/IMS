@@ -6,10 +6,15 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">موجودی و گزارش انبار</h1>
+    {% if current_user and current_user.can_export_excel %}
     <p class="page-subtitle">فیلتر و پیش‌نمایش موجودی قطعات و دریافت خروجی اکسل کامل یا فیلترشده (قیمت‌ها و ارزش‌ها بر حسب ریال و معادل تومان)</p>
+    {% else %}
+    <p class="page-subtitle">فیلتر و مشاهده گزارش موجودی لحظه‌ای و تاریخی قطعات انبار (قیمت‌ها و ارزش‌ها بر حسب ریال و معادل تومان)</p>
+    {% endif %}
   </div>
 </div>
 
+{% if current_user and current_user.can_export_excel %}
 <section class="card" style="margin-bottom:20px;">
   <div class="card-header">
     <h2 class="card-title">خروجی سریع موجودی انبار (.xlsx)</h2>
@@ -37,22 +42,25 @@
     </div>
   </div>
 </section>
+{% endif %}
 
 <!-- فیلتر، پیش‌نمایش و خروجی اکسل پیشرفته موجودی فعلی و تاریخی -->
 <div id="export">
   <section class="card">
     <div class="card-header">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <h2 class="card-title">فیلتر و پیش‌نمایش موجودی انبار (قبل از خروجی اکسل)</h2>
+        <h2 class="card-title">{{ 'فیلتر و پیش‌نمایش موجودی انبار (قبل از خروجی اکسل)' if current_user and current_user.can_export_excel else 'فیلتر و مشاهده گزارش موجودی انبار' }}</h2>
         <span id="ex-match-count" class="badge badge-info num">۰ مورد منطبق</span>
       </div>
       <button type="button" id="ex-filter-toggle" class="btn btn-sm filter-toggle-mobile">فیلترها</button>
     </div>
 
     <div class="card-body" style="border-bottom:1px solid var(--border-color);">
+      {% if current_user and current_user.can_export_excel %}
       <div class="alert alert-info" style="margin-bottom:12px;font-size:0.84rem;">
         در صورت انتخاب همه انواع یا ترکیب چند نوع قطعه، فایل اکسل خروجی به‌صورت خودکار دارای <strong>چند شیت مجزا</strong> (یک شیت برای هر نوع قطعه با ستون‌های فنی اختصاصی) خواهد بود. برای گزارش حسابداری پایان روز خاص، فیلد <strong>موجودی تا تاریخ</strong> را پر کنید.
       </div>
+      {% endif %}
       <div id="ex-filters" class="filter-collapsible">
         <div class="form-grid">
           <div class="field">
@@ -88,7 +96,9 @@
         <div id="ex-spec-filters" class="spec-filter-panel hidden" style="margin-top:12px;"></div>
         <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap;">
           <button type="button" id="ex-inv-apply-btn" class="btn btn-sm btn-primary">اعمال فیلتر و پیش‌نمایش</button>
+          {% if current_user and current_user.can_export_excel %}
           <button type="button" id="ex-inv-dl-btn" class="btn btn-sm btn-accent">دانلود اکسل موارد منطبق (.xlsx)</button>
+          {% endif %}
           <button type="button" id="ex-inv-reset-btn" class="btn btn-sm">پاک کردن</button>
         </div>
       </div>

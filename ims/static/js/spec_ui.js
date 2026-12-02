@@ -1,5 +1,5 @@
 import { apiFetch, buildQuery } from "./api.js";
-import { escapeHtml, fmtPriceInline, fmtQty, stockBadge, toast } from "./ui.js";
+import { canExportExcel, escapeHtml, fmtPriceInline, fmtQty, stockBadge, toast } from "./ui.js";
 
 let _schemaCache = null;
 let _schemaPromise = null;
@@ -234,7 +234,7 @@ function mountAssemblyComponentsEditor(container, initialComponents = [], exclud
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <input id="m-asm-bom-file" type="file" accept=".xlsx" class="hidden">
         <button type="button" id="m-asm-bom-upload-btn" class="btn btn-sm btn-accent">بارگذاری از اکسل BOM (.xlsx)</button>
-        <a href="/api/items/assembly-bom-template" class="btn btn-sm">فایل نمونه (.xlsx)</a>
+        ${canExportExcel() ? `<a href="/api/items/assembly-bom-template" class="btn btn-sm">فایل نمونه (.xlsx)</a>` : ""}
       </div>
       <label class="checkbox-row" style="min-height:28px;font-size:0.8rem;">
         <input id="m-asm-bom-replace" type="checkbox">
@@ -494,13 +494,11 @@ function mountAssemblyComponentsEditor(container, initialComponents = [], exclud
       const hasWarnings = warnings.length > 0;
       bomFeedback.className = `alert ${hasWarnings ? "alert-warning" : "alert-success"}`;
       bomFeedback.innerHTML = `
-        <div><strong>${fmtQty(parsed.length)}</strong> زیرقطعه معتبر از فایل <strong>${escapeHtml(file.name)}</strong> ${
-        bomReplaceChk.checked ? "جایگزین لیست شد" : "به لیست اضافه شد"
-      }.</div>
-        ${
-          hasWarnings
-            ? `<div style="margin-top:4px;">${warnings.map((w) => escapeHtml(w)).join("<br>")}</div>`
-            : ""
+        <div><strong>${fmtQty(parsed.length)}</strong> زیرقطعه معتبر از فایل <strong>${escapeHtml(file.name)}</strong> ${bomReplaceChk.checked ? "جایگزین لیست شد" : "به لیست اضافه شد"
+        }.</div>
+        ${hasWarnings
+          ? `<div style="margin-top:4px;">${warnings.map((w) => escapeHtml(w)).join("<br>")}</div>`
+          : ""
         }
       `;
       bomFeedback.classList.remove("hidden");
@@ -714,11 +712,12 @@ export function collectDynamicSpecForm(container, specType) {
     }
   }
 
-  if (specType === "o_ring") {
+  if (specType === "o_ring" || specType === "washer") {
     const inner = Number(specs.inner_diameter);
     const outer = Number(specs.outer_diameter);
     if (!(outer > inner)) {
-      throw new Error("قطر خارجی اورینگ باید اکیداً بزرگ‌تر از قطر داخلی آن باشد.");
+      const labelFa = specType === "o_ring" ? "اورینگ" : "واشر";
+      throw new Error(`قطر خارجی ${labelFa} باید اکیداً بزرگ‌تر از قطر داخلی آن باشد.`);
     }
   }
 
@@ -795,12 +794,16 @@ export function renderDynamicFilterFields(container, filterMode, prefix = "dyn")
       <div class="spec-filter-title">فیلترهای عمومی قطعات مکانیکی (ابعاد به میلی‌متر)</div>
       <div class="form-grid">
         ${buildMmFilterPairHtml(prefix, "diameter", "قطر")}
+        ${buildMmFilterPairHtml(prefix, "inner_diameter", "قطر داخلی")}
+        ${buildMmFilterPairHtml(prefix, "outer_diameter", "قطر خارجی")}
         ${buildMmFilterPairHtml(prefix, "length", "طول")}
+        ${buildMmFilterPairHtml(prefix, "width", "عرض")}
         <div class="field">
           <label for="${prefix}-material">جنس / متریال</label>
           <select id="${prefix}-material" class="select" data-filter-key="material">
             <option value="">همه</option>
             <option value="STAINLESS_STEEL">استیل ضدزنگ (Stainless Steel)</option>
+            <option value="ALUMINUM">آلومینیوم (Aluminum)</option>
             <option value="IRON">آهن (Iron)</option>
             <option value="PLASTIC">پلاستیک (Plastic)</option>
             <option value="BLACK">مشکی (Black)</option>

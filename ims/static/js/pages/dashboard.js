@@ -6,6 +6,7 @@ import {
   fmtPriceHtml,
   fmtQty,
   fmtSignedTxQtyHtml,
+  isOwnTransactionsOnly,
   openItemDetailModal,
   stockBadge,
   toast,
@@ -49,7 +50,7 @@ function renderKpis(m) {
       <span class="kpi-note">قطعات بدون موجودی در انبار</span>
     </div>
     <div class="card kpi-card">
-      <span class="kpi-label">کل تراکنش‌های انبار</span>
+      <span class="kpi-label">${isOwnTransactionsOnly() ? "تراکنش‌های ثبت‌شده شما" : "کل تراکنش‌های انبار"}</span>
       <span class="kpi-value">${fmtQty(m.total_tx_count)}</span>
       <span class="kpi-note"><strong class="num">${fmtQty(m.incoming_tx_count)}</strong> ورود / <strong class="num">${fmtQty(m.outgoing_tx_count)}</strong> خروج</span>
     </div>

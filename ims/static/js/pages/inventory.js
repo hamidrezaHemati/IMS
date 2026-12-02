@@ -12,11 +12,11 @@ import {
   resetDynamicFilterFields,
 } from "../spec_ui.js";
 import {
+  canManageCategories,
   escapeHtml,
   fmtPriceHtml,
   fmtPriceInline,
   fmtQty,
-  isCurrentUserAdmin,
   openItemDetailModal,
   populateCategorySelects,
   renderPagination,
@@ -46,7 +46,7 @@ function renderCategoryTable() {
     return;
   }
 
-  const canManage = isCurrentUserAdmin();
+  const canManage = canManageCategories();
 
   tbody.innerHTML = allCategories
     .map((c) => {

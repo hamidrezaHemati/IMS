@@ -1,5 +1,6 @@
 """Dashboard metrics and inventory analytics service."""
 
+from ims.auth import effective_tx_user_restriction
 from ims.db import get_db
 from ims.jalali import format_jalali_datetime, parse_filter_date_to_tehran_range
 from ims.services.item_service import (
@@ -11,11 +12,16 @@ from ims.services.item_service import (
 from ims.utils import clean_text
 
 
-def get_dashboard_summary() -> dict:
+def get_dashboard_summary(restrict_tx_user_id: int | None = None) -> dict:
     """Compute core dashboard inventory metrics, valuations, and recent activity.
 
     Low-stock threshold is intentionally omitted per current requirements.
     """
+    restricted_uid = effective_tx_user_restriction(restrict_tx_user_id)
+    tx_where_simple = "WHERE user_id = %s" if restricted_uid is not None else ""
+    tx_where_joined = "WHERE t.user_id = %s" if restricted_uid is not None else ""
+    tx_params = (restricted_uid,) if restricted_uid is not None else ()
+
     db = get_db()
     with db.cursor() as cur:
         cur.execute(
@@ -46,7 +52,7 @@ def get_dashboard_summary() -> dict:
         inv_metrics = dict(cur.fetchone())
 
         cur.execute(
-            """
+            f"""
             SELECT
                 COUNT(*) FILTER (
                     WHERE transaction_type IN ('OPENING', 'PURCHASE_IN', 'ADJUSTMENT_IN', 'ASSEMBLY_IN')
@@ -55,8 +61,10 @@ def get_dashboard_summary() -> dict:
                     WHERE transaction_type IN ('OUT', 'ADJUSTMENT_OUT', 'SCRAP_OUT', 'ASSEMBLY_OUT')
                 )::INT AS outgoing_tx_count,
                 COUNT(*)::INT AS total_tx_count
-            FROM inventory_transaction;
-            """
+            FROM inventory_transaction
+            {tx_where_simple};
+            """,
+            tx_params,
         )
         tx_metrics = dict(cur.fetchone())
 
@@ -85,9 +93,11 @@ def get_dashboard_summary() -> dict:
             JOIN cat_info ci ON ci.id = i.category_id
             JOIN app_user u ON u.id = t.user_id
             {ITEM_SPECS_JOIN_SQL}
+            {tx_where_joined}
             ORDER BY t.created_at DESC, t.id DESC
             LIMIT 5;
-            """
+            """,
+            tx_params,
         )
         recent_movements = [hydrate_spec_fields(dict(r)) for r in cur.fetchall()]
 
@@ -143,10 +153,18 @@ def get_dashboard_summary() -> dict:
     }
 
 
-def get_analytics(date_from: str | None = None, date_to: str | None = None) -> dict:
+def get_analytics(
+    date_from: str | None = None,
+    date_to: str | None = None,
+    restrict_tx_user_id: int | None = None,
+) -> dict:
     """Compute category valuation breakdown and transaction movement summaries."""
     tx_clauses = []
     tx_params: list = []
+    restricted_uid = effective_tx_user_restriction(restrict_tx_user_id)
+    if restricted_uid is not None:
+        tx_clauses.append("t.user_id = %s")
+        tx_params.append(restricted_uid)
     from_range = parse_filter_date_to_tehran_range(clean_text(date_from), "date_from")
     if from_range:
         tx_clauses.append("t.created_at >= %s")

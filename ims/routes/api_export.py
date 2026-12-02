@@ -1,7 +1,7 @@
 """Excel export API endpoints for filtered inventory and movement reports."""
 
 from flask import Blueprint, make_response, request
-from ims.auth import login_required
+from ims.auth import excel_export_required
 from ims.jalali import (
     format_jalali_date,
     format_jalali_filename_stamp,
@@ -14,7 +14,7 @@ bp = Blueprint("api_export", __name__, url_prefix="/api/export")
 
 
 @bp.get("/inventory")
-@login_required
+@excel_export_required
 def export_inventory():
     filters = request.args.to_dict()
     xlsx_bytes = export_service.export_inventory_xlsx(filters)
@@ -38,7 +38,7 @@ def export_inventory():
 
 
 @bp.get("/transactions")
-@login_required
+@excel_export_required
 def export_transactions():
     filters = request.args.to_dict()
     xlsx_bytes = export_service.export_transactions_xlsx(filters)

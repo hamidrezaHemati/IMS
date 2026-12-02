@@ -13,7 +13,14 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components.css') }}">
 </head>
-<body data-user-role="{{ current_user.role_name if current_user else '' }}" data-is-admin="{{ 'true' if current_user and current_user.is_admin else 'false' }}" data-user-name="{{ current_user.user_name if current_user else '' }}">
+<body
+  data-user-role="{{ current_user.role_name if current_user else '' }}"
+  data-is-admin="{{ 'true' if current_user and current_user.is_admin else 'false' }}"
+  data-can-export-excel="{{ 'true' if current_user and current_user.can_export_excel else 'false' }}"
+  data-can-manage-categories="{{ 'true' if current_user and current_user.can_manage_categories else 'false' }}"
+  data-own-tx-only="{{ 'true' if current_user and current_user.own_transactions_only else 'false' }}"
+  data-user-name="{{ current_user.user_name if current_user else '' }}"
+>
   <div class="app-shell">
     <!-- نوار بالای موبایل -->
     <header class="mobile-topbar">
@@ -73,7 +80,7 @@
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           <span>محاسبه‌گر BOM</span>
         </a>
-        {% if current_user and current_user.is_admin %}
+        {% if current_user and current_user.can_import_excel %}
         <a class="nav-link {{ 'active' if active_page == 'excel' else '' }}" href="{{ url_for('pages.excel') }}">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
           <span>ورود اکسل انبار</span>
@@ -94,7 +101,7 @@
         {% if current_user and current_user.is_admin %}
         <a class="nav-link {{ 'active' if active_page == 'users' else '' }}" href="{{ url_for('pages.users') }}">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-          <span>کاربران و تنظیمات</span>
+          <span>مدیریت کاربران</span>
         </a>
         {% endif %}
         <a class="nav-link {{ 'active' if active_page == 'settings' else '' }}" href="{{ url_for('pages.settings') }}">
@@ -113,8 +120,9 @@
             <div class="user-name">{{ current_user.first_name }} {{ current_user.last_name }}</div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span class="user-handle">@{{ current_user.user_name }}</span>
-              <span class="badge {{ 'badge-success' if current_user.is_admin else 'badge-neutral' }}" style="font-size:0.7rem;">
-                {{ 'مدیر سیستم' if current_user.is_admin else 'کارمند' }}
+              {% set role_badge_cls = 'badge-success' if current_user.is_admin else ('badge-info' if current_user.role_name == 'warehouse_manager' else ('badge-warning' if current_user.role_name == 'accountant' else 'badge-neutral')) %}
+              <span class="badge {{ role_badge_cls }}" style="font-size:0.7rem;">
+                {{ current_user.role_label_fa }}
               </span>
             </div>
           </div>

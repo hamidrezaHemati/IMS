@@ -29,8 +29,9 @@
         <div class="spec-item">
           <div class="spec-label">نقش کاربری</div>
           <div class="spec-val">
-            <span class="badge {{ 'badge-success' if current_user.is_admin else 'badge-neutral' }}">
-              {{ 'مدیر سیستم (admin)' if current_user.is_admin else 'کارمند (employee)' }}
+            {% set role_badge_cls = 'badge-success' if current_user.is_admin else ('badge-info' if current_user.role_name == 'warehouse_manager' else ('badge-warning' if current_user.role_name == 'accountant' else 'badge-neutral')) %}
+            <span class="badge {{ role_badge_cls }}">
+              {{ current_user.role_label_fa }} ({{ current_user.role_name }})
             </span>
           </div>
         </div>

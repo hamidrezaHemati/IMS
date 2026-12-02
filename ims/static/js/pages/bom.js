@@ -1,6 +1,6 @@
 import { apiFetch, downloadExcel } from "../api.js";
 import { formatSpecTextHtml, itemSubcategoryBadge } from "../spec_ui.js";
-import { escapeHtml, fmtPriceHtml, fmtPriceInline, fmtQty, stockBadge, toast } from "../ui.js";
+import { canExportExcel, escapeHtml, fmtPriceHtml, fmtPriceInline, fmtQty, stockBadge, toast } from "../ui.js";
 
 let currentUploadId = null;
 let lastAnalysis = null;
@@ -258,7 +258,11 @@ document.addEventListener("DOMContentLoaded", () => {
       });
       lastAnalysis = analysis;
       document.getElementById("bom-results").classList.remove("hidden");
-      document.getElementById("bom-export-btn").classList.remove("hidden");
+      if (canExportExcel()) {
+        document.getElementById("bom-export-btn")?.classList.remove("hidden");
+      } else {
+        document.getElementById("bom-export-btn")?.classList.add("hidden");
+      }
       renderSummary(analysis);
       renderAvailabilityTable();
       renderInvalidRows(analysis.invalid_rows);
