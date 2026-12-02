@@ -52,17 +52,35 @@ def create_app(test_config: dict | None = None) -> Flask:
             x_prefix=proxy_count,
         )
 
-    db = Database(app.config["DB_CONFIG"])
+    db = Database(
+        app.config["DB_CONFIG"],
+        minconn=int(app.config.get("DB_POOL_MIN", 2)),
+        maxconn=int(app.config.get("DB_POOL_MAX", 20)),
+    )
     app.extensions["db"] = db
     app.extensions["login_limiter"] = LoginRateLimiter()
-    configure_security_file_logger(app.config["LOG_DIR"])
+    configure_security_file_logger(
+        app.config["LOG_DIR"],
+        log_to_stdout=bool(app.config.get("LOG_TO_STDOUT", False)),
+    )
 
     @app.context_processor
     def inject_globals():
         return {
             "current_user": get_current_user(),
             "csrf_token": get_csrf_token(),
+            "brand": app.config["BRANDING"],
         }
+
+    @app.get("/api/health")
+    def health_check():
+        try:
+            with db.cursor() as cur:
+                cur.execute("SELECT 1;")
+                cur.fetchone()
+        except Exception:
+            return jsonify({"status": "unavailable", "code": "db_unreachable"}), 503
+        return jsonify({"status": "ok"}), 200
 
     app.before_request(enforce_csrf_protection)
     app.after_request(apply_security_headers)

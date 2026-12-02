@@ -1,0 +1,14 @@
+# Afra Company Branding Profile (ims.ultrasonic.ir)
+company_key: "afra"
+company_name: "افرا"
+app_title: "سامانه مدیریت انبار افرا"
+page_title_suffix: "سامانه مدیریت انبار افرا (IMS)"
+sidebar_subtitle: "شرکت افرا • قطعات الکترونیک و مکانیک"
+login_title: "ورود به سامانه مدیریت انبار افرا"
+login_subtitle: "سامانه داخلی کنترل موجودی و قطعات شرکت افرا"
+logo_alt: "لوگوی شرکت افرا"
+logo_file: "logo.jpg"
+
+# Trademark palette (Afra maple green + ultrasonic gold accent)
+primary_color: "#14B45A"
+secondary_color: "#FFC846"

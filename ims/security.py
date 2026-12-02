@@ -6,6 +6,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import secrets
+import sys
 import threading
 import time
 from urllib.parse import urlsplit
@@ -15,8 +16,12 @@ from ims.db import get_db
 _SECURITY_LOGGER_NAME = "ims.security"
 
 
-def configure_security_file_logger(log_dir: str | Path) -> logging.Logger:
-    """Attach a rotating file logger for security audit events under log_dir."""
+def configure_security_file_logger(
+    log_dir: str | Path,
+    *,
+    log_to_stdout: bool = False,
+) -> logging.Logger:
+    """Attach a rotating file logger (and optional stdout stream) for security audit events."""
     logger = logging.getLogger(_SECURITY_LOGGER_NAME)
     logger.setLevel(logging.INFO)
     logger.propagate = False
@@ -24,23 +29,37 @@ def configure_security_file_logger(log_dir: str | Path) -> logging.Logger:
     target_path = (Path(log_dir) / "security.log").resolve()
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
+    has_target_file = False
+    has_stdout_stream = False
     for handler in list(logger.handlers):
         if isinstance(handler, RotatingFileHandler):
             if Path(handler.baseFilename).resolve() == target_path:
-                return logger
+                has_target_file = True
+                continue
             logger.removeHandler(handler)
             handler.close()
+        elif isinstance(handler, logging.StreamHandler):
+            if log_to_stdout and getattr(handler, "stream", None) is sys.stdout:
+                has_stdout_stream = True
+                continue
+            logger.removeHandler(handler)
 
-    handler = RotatingFileHandler(
-        target_path,
-        maxBytes=5 * 1024 * 1024,
-        backupCount=5,
-        encoding="utf-8",
-    )
-    handler.setFormatter(
-        logging.Formatter("%(asctime)s %(levelname)s %(message)s")
-    )
-    logger.addHandler(handler)
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    if not has_target_file:
+        file_handler = RotatingFileHandler(
+            target_path,
+            maxBytes=5 * 1024 * 1024,
+            backupCount=5,
+            encoding="utf-8",
+        )
+        file_handler.setFormatter(formatter)
+        logger.addHandler(file_handler)
+
+    if log_to_stdout and not has_stdout_stream:
+        stream_handler = logging.StreamHandler(sys.stdout)
+        stream_handler.setFormatter(formatter)
+        logger.addHandler(stream_handler)
+
     return logger
 
 

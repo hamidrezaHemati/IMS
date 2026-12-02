@@ -1,0 +1,36 @@
+# Version control & editor metadata
+.git
+.gitignore
+.gitattributes
+.vscode
+.idea
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Local runtime state, secrets, and dev database config
+instance/
+db_config.yaml
+.env
+.env.*
+*.sql
+*.sql.gz
+*.dump
+
+# Sample datasets, tests, and non-build deployment artifacts
+data/
+docs/
+tests/
+~$*.xlsx
+deployment/backups/
+deployment/docs/
+deployment/instances/
+deployment/nginx/
+deployment/scripts/
+deployment/README.md

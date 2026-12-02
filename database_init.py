@@ -24,6 +24,7 @@ import getpass
 import psycopg2
 from psycopg2 import sql
 import yaml
+from ims.config import load_db_config
 
 CONFIG_PATH = os.path.join(os.path.dirname(__file__), "db_config.yaml")
 
@@ -32,43 +33,15 @@ def get_maintenance_connection_kwargs():
     params = get_connection_kwargs().copy()
 
     # Connect to the default PostgreSQL maintenance database
-    params["dbname"] = "postgres"
+    params["dbname"] = os.environ.get("IMS_DB_MAINTENANCE_NAME", "postgres")
 
     return params
 
+
 def get_connection_kwargs():
-    """Return connection settings. Prompt for a password if not supplied."""
-    if not os.path.exists(CONFIG_PATH):
-        raise FileNotFoundError(
-            f"Configuration file not found: {CONFIG_PATH}"
-        )
-
-    with open(CONFIG_PATH, "r", encoding="utf-8") as file:
-        config = yaml.safe_load(file) or {}
-
-    db_params = config.get("database")
-    if not db_params:
-        raise KeyError(
-            "The YAML config must contain a 'database' section."
-        )
-
-    required_keys = ("host", "port", "database", "user", "password")
-    missing = [key for key in required_keys if key not in db_params]
-
-    if missing:
-        raise KeyError(
-            f"Missing database config keys: {', '.join(missing)}"
-        )
-        return False 
-        
-    return {
-        "host": db_params["host"],
-        "port": db_params["port"],
-        "user": db_params["user"],
-        "password": db_params["password"],
-        "dbname": db_params["database"],
-        "connect_timeout": 10,
-    }
+    """Return connection settings from db_config.yaml and/or IMS_DB_* env vars."""
+    explicit_cfg = os.environ.get("IMS_DB_CONFIG")
+    return load_db_config(explicit_cfg or CONFIG_PATH)
 
 
 def create_database(cur):
@@ -1521,17 +1494,21 @@ def main():
         # STEP 1: Connect to PostgreSQL maintenance DB
         # -------------------------------------------------
 
-        maintenance_conn = psycopg2.connect(
-            **get_maintenance_connection_kwargs()
-        )
-
-        maintenance_conn.autocommit = True
-
-        with maintenance_conn.cursor() as cur:
-            create_database(cur)
-
-        maintenance_conn.close()
-        maintenance_conn = None
+        try:
+            maintenance_conn = psycopg2.connect(
+                **get_maintenance_connection_kwargs()
+            )
+            maintenance_conn.autocommit = True
+            with maintenance_conn.cursor() as cur:
+                create_database(cur)
+            maintenance_conn.close()
+            maintenance_conn = None
+        except psycopg2.OperationalError:
+            # If target database was pre-created (e.g. Docker POSTGRES_DB) and
+            # maintenance DB access is restricted, verify direct target access.
+            probe_conn = psycopg2.connect(**config)
+            probe_conn.close()
+            print(f"[1/3] Database {db_name!r} already exists; keeping it.")
 
         # -------------------------------------------------
         # STEP 2: Connect to the target database

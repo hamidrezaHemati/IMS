@@ -2039,6 +2039,155 @@ class IMSEndToEndTestCase(unittest.TestCase):
         sec_log_path = Path(self.tmp_instance) / "logs" / "security.log"
         self.assertTrue(sec_log_path.exists())
 
+    def test_15_deployment_branding_health_and_env_config(self):
+        import logging
+        import os
+        import tempfile
+        import yaml
+        from unittest.mock import patch
+        import database_init
+        from ims import create_app
+        from ims.config import load_db_config
+
+        repo_root = Path(__file__).resolve().parent.parent
+
+        # 1) Unauthenticated /api/health verifies PostgreSQL pool connectivity
+        anon_client = self.app.test_client()
+        health_resp = anon_client.get("/api/health")
+        self.assertEqual(health_resp.status_code, 200)
+        self.assertEqual(health_resp.get_json(), {"status": "ok"})
+
+        # 2) Default branding endpoints serve valid CSS and logo
+        css_resp = anon_client.get("/brand/theme.css")
+        self.assertEqual(css_resp.status_code, 200)
+        self.assertIn("text/css", css_resp.headers.get("Content-Type", ""))
+        self.assertIn("--brand-green: #14B45A;", css_resp.get_data(as_text=True))
+        logo_resp = anon_client.get("/brand/logo")
+        self.assertEqual(logo_resp.status_code, 200)
+        self.assertEqual(logo_resp.headers.get("Content-Type"), "image/jpeg")
+        logo_resp.close()
+
+        # 3) Afra branding profile renders Afra title, palette, and custom logo route
+        afra_brand_dir = repo_root / "deployment" / "branding" / "afra"
+        self.assertTrue((afra_brand_dir / "brand.yaml").is_file())
+        self.assertTrue((afra_brand_dir / "logo.jpg").is_file())
+
+        with tempfile.TemporaryDirectory(prefix="ims_afra_test_") as tmp_afra_inst:
+            afra_app = create_app(
+                {
+                    "TESTING": True,
+                    "INSTANCE_DIR": tmp_afra_inst,
+                    "BRAND_DIR": str(afra_brand_dir),
+                    "DB_CONFIG": dict(self.app.config["DB_CONFIG"]),
+                    "DB_POOL_MIN": 1,
+                    "DB_POOL_MAX": 2,
+                }
+            )
+            try:
+                afra_client = afra_app.test_client()
+                login_html = afra_client.get("/login").get_data(as_text=True)
+                self.assertIn("ورود به سامانه مدیریت انبار افرا", login_html)
+                self.assertIn("/brand/logo", login_html)
+                afra_logo = afra_client.get("/brand/logo")
+                self.assertEqual(afra_logo.status_code, 200)
+                self.assertGreater(len(afra_logo.data), 1000)
+                afra_logo.close()
+            finally:
+                afra_app.extensions["db"].close()
+                for handler in list(logging.getLogger("ims.security").handlers):
+                    logging.getLogger("ims.security").removeHandler(handler)
+                    handler.close()
+
+        # 4) Second company custom palette + SVG logo + hex injection protection
+        with tempfile.TemporaryDirectory(prefix="ims_brand2_") as tmp_b2:
+            b2_dir = Path(tmp_b2) / "brand"
+            b2_dir.mkdir(parents=True, exist_ok=True)
+            (b2_dir / "logo.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+                encoding="utf-8",
+            )
+            with patch.dict(
+                os.environ,
+                {
+                    "IMS_COMPANY_KEY": "sampleco",
+                    "IMS_COMPANY_NAME": "نمونه",
+                    "IMS_BRAND_TITLE": "سامانه مدیریت انبار نمونه",
+                    "IMS_BRAND_PRIMARY_COLOR": "#0EA5E9",
+                    "IMS_BRAND_SECONDARY_COLOR": "#123456; body{display:none}",
+                },
+                clear=False,
+            ):
+                b2_app = create_app(
+                    {
+                        "TESTING": True,
+                        "INSTANCE_DIR": str(Path(tmp_b2) / "inst"),
+                        "BRAND_DIR": str(b2_dir),
+                        "DB_CONFIG": dict(self.app.config["DB_CONFIG"]),
+                        "DB_POOL_MIN": 1,
+                        "DB_POOL_MAX": 2,
+                    }
+                )
+                try:
+                    b2_client = b2_app.test_client()
+                    b2_css = b2_client.get("/brand/theme.css").get_data(as_text=True)
+                    self.assertIn("--brand-green: #0EA5E9;", b2_css)
+                    self.assertIn("--brand-focus-ring: rgba(14, 165, 233, 0.2);", b2_css)
+                    # Invalid secondary hex falls back safely to #FFC846 without CSS injection
+                    self.assertIn("--brand-accent: #FFC846;", b2_css)
+                    self.assertNotIn("display:none", b2_css)
+                    b2_svg = b2_client.get("/brand/logo")
+                    self.assertEqual(b2_svg.status_code, 200)
+                    self.assertIn("image/svg+xml", b2_svg.headers.get("Content-Type", ""))
+                    b2_svg.close()
+                finally:
+                    b2_app.extensions["db"].close()
+                    for handler in list(logging.getLogger("ims.security").handlers):
+                        logging.getLogger("ims.security").removeHandler(handler)
+                        handler.close()
+
+        # Re-attach original test logger cleanly
+        from ims.security import configure_security_file_logger
+        configure_security_file_logger(self.app.config["LOG_DIR"])
+
+        # 5) Env-only DB config works without db_config.yaml on disk (Docker mode)
+        missing_yaml = repo_root / "instance" / "does_not_exist_db_config.yaml"
+        with patch.dict(
+            os.environ,
+            {
+                "IMS_DB_CONFIG": str(missing_yaml),
+                "IMS_DB_HOST": "db",
+                "IMS_DB_PORT": "5432",
+                "IMS_DB_NAME": "ims_afra",
+                "IMS_DB_USER": "ims_afra_user",
+                "IMS_DB_PASSWORD": "StrongDbPassword123",
+            },
+            clear=False,
+        ):
+            resolved_cfg = load_db_config(missing_yaml)
+            self.assertEqual(resolved_cfg["host"], "db")
+            self.assertEqual(resolved_cfg["dbname"], "ims_afra")
+            self.assertEqual(resolved_cfg["user"], "ims_afra_user")
+            self.assertEqual(database_init.get_connection_kwargs()["dbname"], "ims_afra")
+
+        # 6) Reusable Docker Compose & central Nginx Compose structural invariants
+        app_compose = yaml.safe_load((repo_root / "docker-compose.yml").read_text(encoding="utf-8"))
+        for svc_name in ("db", "app"):
+            svc = app_compose["services"][svc_name]
+            self.assertNotIn("container_name", svc)
+            self.assertNotIn("ports", svc)
+        self.assertEqual(app_compose["services"]["db"]["networks"], ["internal"])
+        self.assertTrue(app_compose["networks"]["internal"].get("internal"))
+        self.assertTrue(app_compose["networks"]["ims_proxy"].get("external"))
+        self.assertIn("postgres_data", app_compose["volumes"])
+        self.assertIn("app_data", app_compose["volumes"])
+
+        nginx_compose = yaml.safe_load(
+            (repo_root / "deployment" / "nginx" / "docker-compose.yml").read_text(encoding="utf-8")
+        )
+        self.assertEqual(nginx_compose["name"], "ims-proxy")
+        self.assertEqual(nginx_compose["services"]["nginx"]["ports"], ["80:80", "443:443"])
+        self.assertTrue(nginx_compose["networks"]["ims_proxy"].get("external"))
+
 
 if __name__ == "__main__":
     unittest.main()
