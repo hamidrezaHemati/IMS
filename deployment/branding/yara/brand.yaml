@@ -1,7 +1,7 @@
 # Yara Company Branding Profile (ims.yarasystem.ir)
 company_key: "yara"
 company_name: "یاراسیستم"
-app_title: "سامانه مدیریت انبار یاراسیستم"
+app_title: "سامانه مدیریت انبار یارا"
 page_title_suffix: "سامانه مدیریت انبار یارا (IMS)"
 sidebar_subtitle: "شرکت یارا سیستم • قطعات الکترونیک و مکانیک"
 login_title: "ورود به سامانه مدیریت انبار یارا"
@@ -10,7 +10,7 @@ logo_alt: "لوگوی شرکت یارا"
 logo_file: "logo.png"
 
 # Trademark palette (Afra maple green + ultrasonic gold accent)
-primary_color: "#0F253E"
+primary_color: "#0EA5E9"
 secondary_color: "#D9480F"
 
 
