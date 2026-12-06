@@ -31,6 +31,8 @@ _UNIQUE_CONSTRAINT_MESSAGES = {
     "inventory_item_id_key": "An inventory record already exists for this item.",
     "assembled_item_unit_serial_number_key": "An assembled unit with this serial number already exists.",
     "uq_aic_pair": "Duplicate component in the same assembly is not allowed.",
+    "spec_template_type_key_key": "A custom item type with this internal key already exists.",
+    "spec_template_sheet_name_key": "A custom item type with this Excel sheet name already exists.",
 }
 
 _FK_CONSTRAINT_MESSAGES = {
@@ -43,6 +45,7 @@ _FK_CONSTRAINT_MESSAGES = {
     "fk_ura_role": "Cannot delete this role because user role assignments reference it.",
     "fk_aic_component_item": "This item cannot be deleted because it is used as a component in an assembly.",
     "fk_aiu_assembled_item": "Cannot remove or change this assembly type because serialized units have already been built.",
+    "fk_dynamic_item_spec_template": "Cannot delete this custom item type because items reference it.",
 }
 
 _CHECK_CONSTRAINT_MESSAGES = {
@@ -72,6 +75,13 @@ _CHECK_CONSTRAINT_MESSAGES = {
     "chk_angle_bar_material": "Angle bar material must be ALUMINUM, IRON, or PLASTIC.",
     "chk_custom_part_name": "Custom part name is required.",
     "chk_assembled_item_name": "Assembly name is required.",
+    "chk_spec_template_key": "Dynamic item type key must start with 'dyn_' and use lowercase letters, digits, or underscores.",
+    "chk_spec_template_label_fa": "Persian type name is required.",
+    "chk_spec_template_label_en": "English type name is required.",
+    "chk_spec_template_root_category": "Default main category is required.",
+    "chk_spec_template_default_sub": "Default subcategory is required.",
+    "chk_spec_template_sheet_name": "Excel sheet name must be between 1 and 31 characters.",
+    "chk_dynamic_item_spec_obj": "Dynamic specifications payload must be a JSON object.",
     "chk_aic_quantity": "Component quantity in an assembly must be a positive integer.",
     "chk_aic_no_self_reference": "An assembly cannot include itself as a component.",
     "chk_aiu_serial_nonempty": "Serial number is required for an assembled item unit.",

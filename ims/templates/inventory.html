@@ -133,7 +133,12 @@
       <h2 class="card-title">دسته‌بندی‌ها و زیردسته‌ها</h2>
       <p class="text-muted" style="font-size:0.82rem;">ساختار سلسله‌مراتبی و جلوگیری از ایجاد حلقه و حذف دسته‌های دارای قطعه توسط PostgreSQL کنترل می‌شود</p>
     </div>
-    <button type="button" id="btn-cat-add-inline" class="btn btn-sm btn-primary">+ دسته‌بندی جدید</button>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      {% if current_user and current_user.is_admin %}
+      <a href="{{ url_for('pages.spec_templates') }}" class="btn btn-sm">مدیریت انواع قطعات سفارشی</a>
+      {% endif %}
+      <button type="button" id="btn-cat-add-inline" class="btn btn-sm btn-primary">+ دسته‌بندی جدید</button>
+    </div>
   </div>
   <div class="table-wrap">
     <table class="table">

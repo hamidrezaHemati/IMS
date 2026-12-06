@@ -2604,6 +2604,264 @@ class IMSEndToEndTestCase(unittest.TestCase):
         )
         self.assertEqual(c_emp_a.get("/api/export/inventory").status_code, 200)
 
+    def test_18_dynamic_spec_templates_end_to_end(self):
+        self.login_admin()
+
+        # 1) RBAC: employee, accountant, and warehouse_manager get 403 on /spec-templates and write APIs;
+        #    admin gets 200.
+        for uname in ("omid_emp", "mina_acc", "reza_wm"):
+            with self.app.test_client() as non_admin:
+                lr = non_admin.post("/api/auth/login", json={"user_name": uname, "password": "PassUser123"})
+                self.assertEqual(lr.status_code, 200)
+                self.assertEqual(non_admin.get("/spec-templates").status_code, 403)
+                self.assertEqual(non_admin.get("/api/spec-templates").status_code, 200)
+                self.assertEqual(
+                    non_admin.post("/api/spec-templates", json={"label_fa": "X", "label_en": "X"}).status_code,
+                    403,
+                )
+                self.assertEqual(non_admin.put("/api/spec-templates/1", json={}).status_code, 403)
+                self.assertEqual(non_admin.delete("/api/spec-templates/1").status_code, 403)
+
+        admin_page = self.client.get("/spec-templates")
+        self.assertEqual(admin_page.status_code, 200)
+        self.assertIn("tpl-fields-tbody", admin_page.get_data(as_text=True))
+        spec_tpl_js = self.client.get("/static/js/pages/spec_templates.js").get_data(as_text=True)
+        self.assertIn("/api/spec-templates", spec_tpl_js)
+
+        # 2) Admin creates Ball Bearing ('بلبرینگ') template with cross-field validation rule
+        bearing_payload = {
+            "label_fa": "بلبرینگ",
+            "label_en": "Ball Bearing",
+            "sheet_name": "Ball Bearings",
+            "root_category": "Mechanical",
+            "default_subcategory": "بلبرینگ",
+            "auto_create_category": True,
+            "fields": [
+                {"name": "model_code", "label_fa": "کد بلبرینگ", "label_en": "Model Code", "kind": "text", "required": True},
+                {"name": "inner_diameter", "label_fa": "قطر داخلی", "label_en": "Inner Diameter", "kind": "number", "unit": "mm", "required": True},
+                {"name": "outer_diameter", "label_fa": "قطر خارجی", "label_en": "Outer Diameter", "kind": "number", "unit": "mm", "required": True},
+                {"name": "width", "label_fa": "عرض", "label_en": "Width", "kind": "number", "unit": "mm", "required": True},
+                {"name": "seal_type", "label_fa": "نوع آب‌بند", "label_en": "Seal Type", "kind": "enum", "required": False, "options": ["Open", "ZZ", "2RS"]},
+                {"name": "material", "label_fa": "جنس", "label_en": "Material", "kind": "enum", "required": False, "options": ["کروم استیل", "استیل ضدزنگ", "سرامیک"]},
+            ],
+            "validation_rules": [
+                {"type": "gt", "left": "outer_diameter", "right": "inner_diameter"},
+            ],
+        }
+        create_tpl_resp = self.client.post("/api/spec-templates", json=bearing_payload)
+        self.assertEqual(create_tpl_resp.status_code, 201, create_tpl_resp.get_data(as_text=True))
+        tpl_data = create_tpl_resp.get_json()
+        tpl = tpl_data["template"]
+        tpl_id = tpl["id"]
+        self.assertEqual(tpl["type_key"], "dyn_ball_bearing")
+        self.assertEqual(tpl["sheet_name"], "Ball Bearings")
+        self.assertIsNotNone(tpl_data["created_category"])
+
+        # Auto-created category is bound to dyn_ball_bearing and public schema exposes it immediately
+        bearing_cat = self._get_category_by_path("Mechanical > بلبرینگ")
+        self.assertEqual(bearing_cat["spec_type"], "dyn_ball_bearing")
+
+        schema = self.client.get("/api/items/spec-schema").get_json()
+        self.assertIn("dyn_ball_bearing", schema["order"])
+        dyn_schema = schema["types"]["dyn_ball_bearing"]
+        self.assertTrue(dyn_schema["is_dynamic"])
+        self.assertEqual(dyn_schema["validation_rules"], [{"type": "gt", "left": "outer_diameter", "right": "inner_diameter"}])
+
+        # 3) Create Ball Bearing item + reject invalid rule/enum
+        bad_od = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "BRG-BAD-DIM",
+                "category_id": bearing_cat["id"],
+                "location": "B-01",
+                "specs": {
+                    "model_code": "608-BAD",
+                    "inner_diameter": 10,
+                    "outer_diameter": 10,
+                    "width": 7,
+                    "seal_type": "2RS",
+                },
+            },
+        )
+        self.assertEqual(bad_od.status_code, 400)
+        self.assertIn("strictly greater than", bad_od.get_json()["error"])
+
+        bad_enum = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "BRG-BAD-ENUM",
+                "category_id": bearing_cat["id"],
+                "location": "B-01",
+                "specs": {
+                    "model_code": "608-BAD",
+                    "inner_diameter": 8,
+                    "outer_diameter": 22,
+                    "width": 7,
+                    "seal_type": "INVALID_SEAL",
+                },
+            },
+        )
+        self.assertEqual(bad_enum.status_code, 400)
+
+        ok_brg = self.client.post(
+            "/api/items",
+            json={
+                "item_code": "BRG-608-2RS",
+                "category_id": bearing_cat["id"],
+                "location": "B-02",
+                "specs": {
+                    "model_code": "608-2RS",
+                    "inner_diameter": 8,
+                    "outer_diameter": 22,
+                    "width": 7,
+                    "seal_type": "2RS",
+                    "material": "کروم استیل",
+                },
+            },
+        )
+        self.assertEqual(ok_brg.status_code, 201, ok_brg.get_data(as_text=True))
+        brg_item = ok_brg.get_json()["item"]
+        self.assertEqual(brg_item["item_type"], "dyn_ball_bearing")
+        self.assertEqual(brg_item["item_type_label_fa"], "بلبرینگ")
+        for token in ("608-2RS", "8 mm", "22 mm", "7 mm", "2RS", "کروم استیل"):
+            self.assertIn(token, brg_item["spec_summary"])
+
+        # 4) Dynamic search & numeric/enum range filters (both via item_type and via category_id)
+        s_code = self.client.get("/api/items?search=608-2RS").get_json()["items"]
+        self.assertEqual([i["item_code"] for i in s_code], ["BRG-608-2RS"])
+
+        f_hit = self.client.get(
+            "/api/items?item_type=dyn_ball_bearing&dyn_min_inner_diameter=7&dyn_max_inner_diameter=10&dyn_f_seal_type=2RS"
+        ).get_json()
+        self.assertEqual([i["item_code"] for i in f_hit["items"]], ["BRG-608-2RS"])
+
+        f_cat_hit = self.client.get(
+            f"/api/items?category_id={bearing_cat['id']}&dyn_min_outer_diameter=20&dyn_max_outer_diameter=25"
+        ).get_json()
+        self.assertEqual([i["item_code"] for i in f_cat_hit["items"]], ["BRG-608-2RS"])
+
+        f_miss = self.client.get(
+            "/api/items?item_type=dyn_ball_bearing&dyn_min_inner_diameter=15"
+        ).get_json()
+        self.assertEqual(f_miss["total"], 0)
+
+        # 5) Excel template download, import (1 valid + 1 invalid), and export worksheet
+        tpl_xlsx = self.client.get("/api/import/template/dyn_ball_bearing")
+        self.assertEqual(tpl_xlsx.status_code, 200)
+        wb_tpl = load_workbook(BytesIO(tpl_xlsx.data))
+        self.assertIn("Field Guide", wb_tpl.sheetnames)
+        tpl_headers = [c.value for c in wb_tpl.active[1]]
+        for expected_h in ("model_code", "inner_diameter", "outer_diameter", "width", "seal_type", "material"):
+            self.assertIn(expected_h, tpl_headers)
+
+        brg_imp_xlsx = _make_xlsx_bytes(
+            ["item_code", "model_code", "inner_diameter", "outer_diameter", "width", "seal_type", "material", "location", "quantity", "price"],
+            [
+                ["BRG-6202-ZZ", "6202-ZZ", 15, 35, 11, "ZZ", "استیل ضدزنگ", "B-03", 25, 95000],
+                ["BRG-IMP-BAD", "6200-ERR", 30, 10, 9, "Open", "کروم استیل", "B-04", 5, 50000],
+            ],
+        )
+        conf_brg = self._upload_and_import_type("dyn_ball_bearing", brg_imp_xlsx, "ball_bearings.xlsx")
+        self.assertEqual(conf_brg["summary"]["created_items"], 1, conf_brg)
+        self.assertEqual(conf_brg["summary"]["failed_rows"], 1, conf_brg)
+
+        exp_all = self.client.get("/api/export/inventory")
+        self.assertEqual(exp_all.status_code, 200)
+        wb_exp = load_workbook(BytesIO(exp_all.data))
+        self.assertIn("Ball Bearings", wb_exp.sheetnames)
+        brg_headers = [c.value for c in wb_exp["Ball Bearings"][1]]
+        for h in ("Model Code", "Inner Diameter (mm)", "Outer Diameter (mm)", "Width (mm)", "Seal Type", "Material"):
+            self.assertIn(h, brg_headers)
+
+        # 6) Transactions & Dashboard include dynamic Ball Bearing item
+        self.assertEqual(
+            self.client.post(
+                "/api/transactions",
+                json={"item_id": brg_item["id"], "transaction_type": "PURCHASE_IN", "quantity": 12, "price": 45000},
+            ).status_code,
+            201,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/transactions",
+                json={"item_id": brg_item["id"], "transaction_type": "OUT", "quantity": 2},
+            ).status_code,
+            201,
+        )
+        tx_res = self.client.get(f"/api/transactions?item_id={brg_item['id']}").get_json()
+        self.assertEqual(tx_res["total"], 2)
+        self.assertEqual(tx_res["transactions"][0]["item_type"], "dyn_ball_bearing")
+        dash = self.client.get("/api/dashboard/summary").get_json()
+        self.assertEqual(dash["recent_movements"][0]["item_type"], "dyn_ball_bearing")
+
+        # 7) PostgreSQL triggers reject cross-table insert and in-use template deletion
+        db = self.app.extensions["db"]
+        with db.connection() as conn:
+            with conn.cursor() as cur:
+                with self.assertRaises(psycopg2.errors.RaiseException):
+                    cur.execute(
+                        "INSERT INTO screw (item_id, diameter, length) VALUES (%s, 4, 12);",
+                        (brg_item["id"],),
+                    )
+                conn.rollback()
+                with self.assertRaises(psycopg2.errors.RaiseException):
+                    cur.execute("DELETE FROM spec_template WHERE id = %s;", (tpl_id,))
+                conn.rollback()
+
+        self.assertEqual(self.client.delete(f"/api/spec-templates/{tpl_id}").status_code, 409)
+
+        # 8) Safe in-use template editing guardrails
+        # Adding optional field 'brand' + new enum option '2RZ' succeeds
+        ok_upd_payload = dict(bearing_payload)
+        ok_upd_payload["fields"] = [
+            *bearing_payload["fields"][:4],
+            {"name": "seal_type", "label_fa": "نوع آب‌بند", "label_en": "Seal Type", "kind": "enum", "required": False, "options": ["Open", "ZZ", "2RS", "2RZ"]},
+            bearing_payload["fields"][5],
+            {"name": "brand", "label_fa": "برند", "label_en": "Brand", "kind": "text", "required": False},
+        ]
+        ok_upd = self.client.put(f"/api/spec-templates/{tpl_id}", json=ok_upd_payload)
+        self.assertEqual(ok_upd.status_code, 200, ok_upd.get_data(as_text=True))
+
+        # Removing 'width' fails (409)
+        bad_drop_field = dict(ok_upd_payload)
+        bad_drop_field["fields"] = [f for f in ok_upd_payload["fields"] if f["name"] != "width"]
+        bad_drop_field["validation_rules"] = []
+        self.assertEqual(self.client.put(f"/api/spec-templates/{tpl_id}", json=bad_drop_field).status_code, 409)
+
+        # Changing 'width' kind number -> text fails (409)
+        bad_retype = dict(ok_upd_payload)
+        bad_retype["fields"] = [
+            ({**f, "kind": "text", "unit": None} if f["name"] == "width" else f)
+            for f in ok_upd_payload["fields"]
+        ]
+        bad_retype["validation_rules"] = [{"type": "gt", "left": "outer_diameter", "right": "inner_diameter"}]
+        self.assertEqual(self.client.put(f"/api/spec-templates/{tpl_id}", json=bad_retype).status_code, 409)
+
+        # Removing in-use enum option '2RS' fails (409)
+        bad_drop_opt = dict(ok_upd_payload)
+        bad_drop_opt["fields"] = [
+            ({**f, "options": ["Open", "ZZ"]} if f["name"] == "seal_type" else f)
+            for f in ok_upd_payload["fields"]
+        ]
+        self.assertEqual(self.client.put(f"/api/spec-templates/{tpl_id}", json=bad_drop_opt).status_code, 409)
+
+        # 9) Creating and deleting an unused dynamic template succeeds cleanly
+        unused_resp = self.client.post(
+            "/api/spec-templates",
+            json={
+                "label_fa": "تسمه تایم",
+                "label_en": "Timing Belt",
+                "auto_create_category": False,
+                "fields": [
+                    {"name": "pitch", "label_fa": "گام", "label_en": "Pitch", "kind": "number", "unit": "mm", "required": True},
+                ],
+            },
+        )
+        self.assertEqual(unused_resp.status_code, 201)
+        unused_id = unused_resp.get_json()["template"]["id"]
+        self.assertEqual(self.client.delete(f"/api/spec-templates/{unused_id}").status_code, 200)
+        self.assertNotIn("dyn_timing_belt", self.client.get("/api/items/spec-schema").get_json()["order"])
+
 
 if __name__ == "__main__":
     unittest.main()

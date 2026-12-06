@@ -152,6 +152,36 @@ export function translateServerError(msg) {
   if (/not a valid Excel \(\.xlsx\) workbook/i.test(text)) {
     return "فایل انتخاب‌شده یک فایل اکسل معتبر (.xlsx) نیست.";
   }
+  if (/Cannot delete this custom item type because items already use it/i.test(text) || /Cannot delete specification template .* items reference it/i.test(text)) {
+    return "امکان حذف این نوع قطعه سفارشی وجود ندارد زیرا قطعاتی با این نوع در انبار ثبت شده‌اند.";
+  }
+  if (/Cannot delete this custom item type because subcategories reference it/i.test(text) || /Cannot delete specification template .* categories reference it/i.test(text)) {
+    return "امکان حذف این نوع قطعه وجود ندارد زیرا زیردسته‌هایی به آن متصل هستند.";
+  }
+  if (/Cannot remove existing parameter/i.test(text)) {
+    return "به دلیل وجود قطعات ثبت‌شده برای این نوع، حذف پارامترهای قبلی مجاز نیست.";
+  }
+  if (/Cannot change data type of existing parameter/i.test(text)) {
+    return "به دلیل وجود قطعات ثبت‌شده، تغییر نوع داده پارامترهای قبلی مجاز نیست.";
+  }
+  if (/must be optional when items already exist/i.test(text)) {
+    return "پارامتر جدید روی نوع قطعه‌ای که از قبل کالا دارد باید اختیاری باشد.";
+  }
+  if (/Cannot mark parameter .* as required because existing items have no value/i.test(text)) {
+    return "برخی قطعات ثبت‌شده برای این پارامتر مقدار ندارند و اجباری‌کردن آن مجاز نیست.";
+  }
+  if (/Cannot remove option\(s\).*because existing items use them/i.test(text)) {
+    return "گزینه‌هایی که در قطعات ثبت‌شده استفاده شده‌اند قابل حذف نیستند.";
+  }
+  if (/conflicts with a reserved or built-in sheet name/i.test(text) || /Excel sheet name .* already exists/i.test(text)) {
+    return "نام کاربرگ اکسل انتخابی تکراری یا رزروشده است.";
+  }
+  if (/must be strictly greater than/i.test(text)) {
+    return `مقدار واردشده باید از مقدار متناظر اکیداً بزرگ‌تر باشد (${text}).`;
+  }
+  if (/must be greater than or equal to/i.test(text)) {
+    return `مقدار واردشده باید بزرگ‌تر یا مساوی مقدار متناظر باشد (${text}).`;
+  }
   return text;
 }
 

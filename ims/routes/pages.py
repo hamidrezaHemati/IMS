@@ -86,6 +86,12 @@ def users():
     return render_template("users.html", active_page="users")
 
 
+@bp.get("/spec-templates")
+@admin_required
+def spec_templates():
+    return render_template("spec_templates.html", active_page="spec_templates")
+
+
 @bp.get("/settings")
 @login_required
 def settings():

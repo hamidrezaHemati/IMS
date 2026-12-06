@@ -6,7 +6,10 @@ from ims.utils import (
     clean_text,
     normalize_mounting_type,
     normalize_persian_text,
+    parse_optional_mm,
+    parse_optional_number,
     parse_positive_mm,
+    parse_positive_number,
 )
 
 SPEC_TYPES_ORDER = (
@@ -718,11 +721,41 @@ SPEC_DEFINITIONS: dict[str, dict] = {
 }
 
 
+def is_dynamic_spec_type(spec_type: str | None) -> bool:
+    """Return True if spec_type refers to a database-backed dynamic spec_template."""
+    return bool(spec_type and str(spec_type).startswith("dyn_"))
+
+
+def get_all_spec_definitions() -> tuple[list[str], dict[str, dict]]:
+    """Return ordered type keys and merged built-in + dynamic specification definitions."""
+    from ims.services.spec_template_service import get_dynamic_spec_definitions
+
+    dyn_defs = get_dynamic_spec_definitions()
+    order = list(SPEC_TYPES_ORDER) + list(dyn_defs.keys())
+    merged = dict(SPEC_DEFINITIONS)
+    merged.update(dyn_defs)
+    return order, merged
+
+
+def get_spec_definition_or_none(spec_type: str | None) -> dict | None:
+    """Return the built-in or dynamic specification definition for spec_type, or None."""
+    if not spec_type:
+        return None
+    if spec_type in SPEC_DEFINITIONS:
+        return SPEC_DEFINITIONS[spec_type]
+    if is_dynamic_spec_type(spec_type):
+        from ims.services.spec_template_service import get_dynamic_spec_definitions
+
+        return get_dynamic_spec_definitions().get(spec_type)
+    return None
+
+
 def get_spec_definition(spec_type: str) -> dict:
     """Return the specification definition for spec_type or raise AppError."""
-    if spec_type not in SPEC_DEFINITIONS:
+    defn = get_spec_definition_or_none(spec_type)
+    if not defn:
         raise AppError(f"Unsupported item specification type: '{spec_type}'.")
-    return SPEC_DEFINITIONS[spec_type]
+    return defn
 
 
 def is_electronic_root_name(name: str | None) -> bool:
@@ -744,7 +777,7 @@ def resolve_spec_type(
     """Map category metadata/hierarchy names dynamically to one of the spec table keys."""
     if not is_leaf:
         return None
-    if explicit_spec_type in SPEC_DEFINITIONS:
+    if explicit_spec_type and get_spec_definition_or_none(explicit_spec_type):
         return explicit_spec_type
     if not root_name:
         return None
@@ -760,6 +793,18 @@ def resolve_spec_type(
         return "custom_part"
     if root_key in _ASSEMBLED_ITEM_KEYS or leaf_key in _ASSEMBLED_ITEM_KEYS:
         return "assembled_item"
+
+    from ims.services.spec_template_service import get_dynamic_spec_definitions
+
+    for dyn_key, defn in get_dynamic_spec_definitions().items():
+        candidates = {
+            (normalize_persian_text(defn.get("label_fa")) or "").lower(),
+            (normalize_persian_text(defn.get("label_en")) or "").lower(),
+            (normalize_persian_text(defn.get("default_subcategory")) or "").lower(),
+        }
+        candidates.discard("")
+        if leaf_key in candidates:
+            return dyn_key
     return None
 
 
@@ -812,24 +857,42 @@ def validate_specs(spec_type: str, raw_specs: dict | None) -> dict:
             if field.get("required"):
                 cleaned[fname] = parse_positive_mm(val, field["label_en"])
             else:
-                from ims.utils import parse_optional_mm
                 cleaned[fname] = parse_optional_mm(val, field["label_en"])
+        elif kind == "number":
+            unit = field.get("unit")
+            if field.get("required"):
+                cleaned[fname] = parse_positive_number(val, field["label_en"], unit=unit)
+            else:
+                cleaned[fname] = parse_optional_number(val, field["label_en"], unit=unit)
         elif kind == "enum":
             allowed = tuple(opt["value"] for opt in field["options"])
-            if spec_type == "electronic_item" and fname == "mounting_type":
-                cleaned[fname] = normalize_mounting_type(val)
-            elif fname == "material":
-                cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, _MATERIAL_SYNONYMS)
-            elif fname == "spacer_type":
-                cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, _SPACER_TYPE_SYNONYMS)
-            elif fname == "washer_type":
-                cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, _WASHER_TYPE_SYNONYMS)
-            elif fname == "head_type":
-                cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, _SCREW_HEAD_SYNONYMS)
-            elif fname == "drive_type":
-                cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, _SCREW_DRIVE_SYNONYMS)
+            if not defn.get("is_dynamic"):
+                if spec_type == "electronic_item" and fname == "mounting_type":
+                    cleaned[fname] = normalize_mounting_type(val)
+                elif fname == "material":
+                    cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, _MATERIAL_SYNONYMS)
+                elif fname == "spacer_type":
+                    cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, _SPACER_TYPE_SYNONYMS)
+                elif fname == "washer_type":
+                    cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, _WASHER_TYPE_SYNONYMS)
+                elif fname == "head_type":
+                    cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, _SCREW_HEAD_SYNONYMS)
+                elif fname == "drive_type":
+                    cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, _SCREW_DRIVE_SYNONYMS)
+                else:
+                    cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, {})
             else:
-                cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, {})
+                dyn_synonyms: dict[str, str] = {}
+                for opt in field.get("options", ()):
+                    val_str = opt["value"]
+                    for syn in (val_str, opt.get("label_fa"), opt.get("label_en")):
+                        if syn:
+                            norm_s = (normalize_persian_text(syn) or syn).strip().lower()
+                            if norm_s:
+                                dyn_synonyms[norm_s] = val_str
+                cleaned[fname] = _normalize_enum(val, field["label_en"], allowed, dyn_synonyms)
+                if field.get("required") and not cleaned[fname]:
+                    raise AppError(f"{field['label_en']} is required.")
 
     if spec_type in ("o_ring", "washer"):
         inner_d = cleaned["inner_diameter"]
@@ -837,6 +900,21 @@ def validate_specs(spec_type: str, raw_specs: dict | None) -> dict:
         if outer_d <= inner_d:
             label = "O-Ring" if spec_type == "o_ring" else "Washer"
             raise AppError(f"{label} outer diameter (mm) must be strictly greater than inner diameter.")
+
+    field_by_name = {f["name"]: f for f in defn["fields"]}
+    for rule in defn.get("validation_rules", ()):
+        left_k = rule.get("left")
+        right_k = rule.get("right")
+        rtype = rule.get("type", "gt")
+        left_val = cleaned.get(left_k)
+        right_val = cleaned.get(right_k)
+        if left_val is not None and right_val is not None:
+            left_en = field_by_name[left_k]["label_en"]
+            right_en = field_by_name[right_k]["label_en"]
+            if rtype == "gt" and not (left_val > right_val):
+                raise AppError(f"{left_en} must be strictly greater than {right_en}.")
+            if rtype == "gte" and not (left_val >= right_val):
+                raise AppError(f"{left_en} must be greater than or equal to {right_en}.")
 
     return cleaned
 
@@ -855,7 +933,10 @@ def format_mm(val) -> str:
 def _option_label_fa(spec_type: str, field_name: str, value: str | None) -> str:
     if value is None:
         return ""
-    for field in SPEC_DEFINITIONS[spec_type]["fields"]:
+    defn = get_spec_definition_or_none(spec_type)
+    if not defn:
+        return str(value)
+    for field in defn["fields"]:
         if field["name"] == field_name:
             for opt in field.get("options", ()):
                 if opt["value"] == value:
@@ -865,8 +946,26 @@ def _option_label_fa(spec_type: str, field_name: str, value: str | None) -> str:
 
 def build_spec_summary(spec_type: str | None, specs: dict | None) -> str:
     """Build a concise human-readable Farsi specification summary string."""
-    if not spec_type or spec_type not in SPEC_DEFINITIONS or not specs:
+    defn = get_spec_definition_or_none(spec_type)
+    if not defn or not specs:
         return "—"
+
+    if defn.get("is_dynamic"):
+        parts: list[str] = []
+        for field in defn["fields"]:
+            fname = field["name"]
+            val = specs.get(fname)
+            if val is None or val == "":
+                continue
+            kind = field["kind"]
+            if kind in ("number", "mm", "computed_mm"):
+                unit = f" {field['unit']}" if field.get("unit") else ""
+                parts.append(f"{field['label_fa']} {format_mm(val)}{unit}")
+            elif kind == "enum":
+                parts.append(_option_label_fa(spec_type, fname, str(val)))
+            else:
+                parts.append(str(val))
+        return " • ".join(p for p in parts if p) or "—"
 
     if spec_type == "electronic_item":
         parts = [
@@ -980,16 +1079,20 @@ def build_display_name(
 
 def get_public_schema() -> dict:
     """Return JSON-serializable specification schema metadata for the UI."""
+    order, all_defs = get_all_spec_definitions()
     types = {}
-    for key in SPEC_TYPES_ORDER:
-        defn = SPEC_DEFINITIONS[key]
+    for key in order:
+        defn = all_defs[key]
         types[key] = {
             "key": defn["key"],
+            "is_dynamic": bool(defn.get("is_dynamic", False)),
+            "template_id": defn.get("template_id"),
             "root_category": defn["root_category"],
             "default_subcategory": defn["default_subcategory"],
             "sheet_name": defn["sheet_name"],
             "label_fa": defn["label_fa"],
             "label_en": defn["label_en"],
+            "validation_rules": list(defn.get("validation_rules") or []),
             "fields": [
                 {
                     "name": f["name"],
@@ -1006,4 +1109,4 @@ def get_public_schema() -> dict:
                 for f in defn["fields"]
             ],
         }
-    return {"order": list(SPEC_TYPES_ORDER), "types": types}
+    return {"order": order, "types": types}

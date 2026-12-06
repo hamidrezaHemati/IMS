@@ -220,7 +220,7 @@ def _resolve_category_spec_input(
 ) -> str | None:
     if parent_id is None:
         return None
-    cleaned = clean_text(raw_spec_type, max_len=30)
+    cleaned = clean_text(raw_spec_type, max_len=60)
     if cleaned:
         get_spec_definition(cleaned)
         return cleaned
@@ -287,7 +287,7 @@ def update_category(category_id: int, data: dict) -> dict:
             if parent_id is None:
                 spec_type = None
             elif "spec_type" in data:
-                cleaned_spec = clean_text(data.get("spec_type"), max_len=30)
+                cleaned_spec = clean_text(data.get("spec_type"), max_len=60)
                 if cleaned_spec:
                     get_spec_definition(cleaned_spec)
                     spec_type = cleaned_spec
@@ -340,6 +340,7 @@ def resolve_or_create_category_pair(
     category_name: str,
     sub_category_name: str | None = None,
     spec_type: str | None = None,
+    skip_spec_validation: bool = False,
 ) -> tuple[int, bool, bool]:
     """Find or create a (category, optional sub_category) pair inside an open cursor.
 
@@ -349,7 +350,7 @@ def resolve_or_create_category_pair(
     if not clean_parent:
         raise AppError("Main category name is required.")
 
-    if spec_type is not None:
+    if spec_type is not None and not skip_spec_validation:
         get_spec_definition(spec_type)
 
     created_parent = False

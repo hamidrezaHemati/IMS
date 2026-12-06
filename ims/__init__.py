@@ -116,6 +116,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         api_export,
         api_import,
         api_items,
+        api_spec_templates,
         api_transactions,
         pages,
     )
@@ -129,5 +130,6 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.register_blueprint(api_import.bp)
     app.register_blueprint(api_bom.bp)
     app.register_blueprint(api_export.bp)
+    app.register_blueprint(api_spec_templates.bp)
 
     return app
