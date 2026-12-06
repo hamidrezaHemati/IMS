@@ -148,13 +148,50 @@ def _read_workbook_sheet(path: Path, sheet_name: str | None = None) -> tuple[lis
     return sheet_names, selected_sheet, headers, data_rows
 
 
+def _build_dynamic_example_row(defn: dict) -> dict:
+    """Build a valid sample row for a dynamic spec_template Excel template."""
+    code_prefix = defn["key"].removeprefix("dyn_").upper()[:6] or "ITEM"
+    sample = {
+        "item_code": f"{code_prefix}-001",
+        "category": defn["root_category"],
+        "sub_category": defn["default_subcategory"],
+        "location": "M1-01",
+        "quantity": 10,
+        "price": 50000,
+        "description": f"Sample {defn['label_en']}",
+    }
+    numeric_vals: dict[str, int] = {}
+    num_seed = 10
+    for f in defn["fields"]:
+        fname = f["name"]
+        fkind = f["kind"]
+        if fkind in ("number", "mm"):
+            numeric_vals[fname] = num_seed
+            sample[fname] = num_seed
+            num_seed += 5
+        elif fkind == "enum":
+            opts = f.get("options") or []
+            sample[fname] = opts[0]["value"] if opts else ""
+        else:
+            sample[fname] = f"Sample {f['label_en']}"
+
+    for rule in defn.get("validation_rules") or []:
+        left = rule.get("left")
+        right = rule.get("right")
+        if left in numeric_vals and right in numeric_vals:
+            if numeric_vals[left] <= numeric_vals[right]:
+                numeric_vals[left] = numeric_vals[right] + 10
+                sample[left] = numeric_vals[left]
+    return sample
+
+
 def generate_import_template_xlsx(item_type: str) -> bytes:
     """Generate a downloadable .xlsx template workbook with exact columns and field guide."""
     defn = get_spec_definition(item_type)
     fields_meta = _build_type_fields_meta(item_type)
 
     headers = [f["key"] for f in fields_meta]
-    example_values = {
+    builtin_examples = {
         "electronic_item": {
             "item_code": "RES-1K-0603",
             "category": "Electronic",
@@ -266,7 +303,8 @@ def generate_import_template_xlsx(item_type: str) -> bytes:
             "price": "",
             "description": "Use Build Assembly to produce serialized units with auto component deduction",
         },
-    }[item_type]
+    }
+    example_values = builtin_examples.get(item_type) or _build_dynamic_example_row(defn)
 
     wb = Workbook()
     ws = wb.active
@@ -304,6 +342,9 @@ def generate_import_template_xlsx(item_type: str) -> bytes:
             rule = f"Allowed values: {opts}"
         elif k in spec_by_name and spec_by_name[k]["kind"] == "mm":
             rule = "Positive number in millimeters (mm); do not enter M5/M6 strings."
+        elif k in spec_by_name and spec_by_name[k]["kind"] == "number":
+            u = spec_by_name[k].get("unit")
+            rule = f"Positive number ({u})." if u else "Positive numeric value."
         elif k == "price":
             rule = "Optional unit cost in Iranian Rial (IRR)"
         elif k == "sub_category":
@@ -329,6 +370,14 @@ def generate_import_template_xlsx(item_type: str) -> bytes:
             "cross_section",
             "Auto-calculated",
             "Do NOT enter manually. Database calculates (outer_diameter - inner_diameter) / 2.",
+        ])
+
+    for rule in defn.get("validation_rules") or []:
+        op = ">" if rule.get("type") == "gt" else ">="
+        ws_guide.append([
+            f"Rule: {rule.get('left')} {op} {rule.get('right')}",
+            "Validation",
+            f"{rule.get('left')} must be {op} {rule.get('right')}",
         ])
 
     for col in ws_guide.columns:

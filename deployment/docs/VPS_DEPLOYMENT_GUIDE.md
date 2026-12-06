@@ -216,7 +216,7 @@ chmod 700 /var/backups/ims
 Replace `<GIT_REPO_URL>` with your Git repository URL (for example `https://github.com/hamidrezaHemati/IMS.git`). Setting `core.fileMode false` ensures `chmod +x` never blocks future `git pull` updates:
 
 ```bash
-git clone --branch release_1-0 <GIT_REPO_URL> /opt/ims
+git clone --branch main <GIT_REPO_URL> /opt/ims
 cd /opt/ims
 git config core.fileMode false
 chmod +x docker-entrypoint.sh deployment/scripts/*.sh
@@ -329,7 +329,7 @@ rm -f /tmp/ims-afra-1.0.0.tar.gz
 
 ## 10. Start the Afra Application & Database `[PER COMPANY INSTANCE]`
 
-Start the isolated `ims-afra` stack (`ims-afra-db-1` + `ims-afra-app-1`). On first boot, `docker-entrypoint.sh` automatically waits for PostgreSQL and runs `database_init.py` to create all tables, triggers, roles, and the initial `admin` account:
+Start the isolated `ims-afra` stack (`ims-afra-db-1` + `ims-afra-app-1`). On first boot (and idempotently on upgrades), `docker-entrypoint.sh` automatically waits for PostgreSQL and runs `database_init.py` to create/migrate all 21 tables (including built-in and hybrid dynamic JSONB specification tables), triggers, the 4 system roles (`admin`, `warehouse_manager`, `accountant`, `employee`), and the initial `admin` account:
 
 ```bash
 cd /opt/ims
@@ -447,7 +447,7 @@ docker compose -f deployment/nginx/docker-compose.yml logs -f --tail=100 nginx
 
 ### 13.3 Update Source Code & Rebuild Afra Safely
 
-When new code is pushed to `release_1-0`, update Afra without touching `ims-afra_postgres_data`, `ims-afra_app_data`, or central Nginx:
+When new code is pushed to `main`, update Afra without touching `ims-afra_postgres_data`, `ims-afra_app_data`, or central Nginx:
 
 ```bash
 cd /opt/ims
@@ -457,7 +457,7 @@ cd /opt/ims
 
 # 2) Pull latest code (ensure fileMode is ignored so chmod +x never blocks git pull)
 git config core.fileMode false
-git pull origin release_1-0
+git pull origin main
 chmod +x docker-entrypoint.sh deployment/scripts/*.sh
 
 # 3) Rebuild ims-afra image and recreate only ims-afra-app-1
@@ -602,5 +602,5 @@ When you are ready to deploy a second independent IMS instance on this same VPS 
 | **`403 Invalid request origin / CSRF`** on login | `IMS_COOKIE_SECURE=true` accessed over plain HTTP, or missing `IMS_TRUSTED_PROXIES=1`. | Always access via `https://ims.ultrasonic.ir` and ensure `IMS_TRUSTED_PROXIES=1` in `afra.env`. |
 | **Container exits immediately with `CHANGE_ME` error** | Placeholder secret left in `deployment/instances/afra.env`. | Edit `deployment/instances/afra.env` (or run `./deployment/scripts/init-env.sh afra --force` before first DB creation) to set real secrets. |
 | **`403 Forbidden` or `failed to resolve reference` on image pull/build** | Datacenter blocks `download.docker.com` / `registry-1.docker.io`, or Docker `29.1.x` `containerd-snapshotter` ignores `daemon.json` mirror. | Install via Section 4 Option B (`docker.io docker-compose-v2 docker-buildx`) and ensure `/etc/docker/daemon.json` sets `"features": {"containerd-snapshotter": false}` alongside `"registry-mirrors"`, then `sudo systemctl restart docker`. |
-| **`git pull` fails (`local changes to deployment/scripts/*.sh would be overwritten`)** | `chmod +x` changed executable file-mode bits tracked by Git on Linux. | Run `cd /opt/ims && git config core.fileMode false && git checkout -- . && git pull origin release_1-0 && chmod +x docker-entrypoint.sh deployment/scripts/*.sh`. |
+| **`git pull` fails (`local changes to deployment/scripts/*.sh would be overwritten`)** | `chmod +x` changed executable file-mode bits tracked by Git on Linux. | Run `cd /opt/ims && git config core.fileMode false && git checkout -- . && git pull origin main && chmod +x docker-entrypoint.sh deployment/scripts/*.sh`. |
 | **Slow `docker build` or memory pressure** | Swapfile missing or two builds run simultaneously. | Check `free -h` to confirm `/swapfile` is active (`Section 2.2`), stop concurrent builds, or use off-VPS build (`Section 9, Method B`). |

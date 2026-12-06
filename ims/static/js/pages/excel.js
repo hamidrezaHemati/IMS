@@ -91,7 +91,8 @@ function renderImportTypeCards() {
       const fieldNotes = def.fields
         .map((f) => {
           const star = f.required ? " *" : "";
-          const unit = f.kind === "mm" || f.kind === "computed_mm" ? " (mm)" : "";
+          const unitText = f.unit || (f.kind === "mm" || f.kind === "computed_mm" ? "mm" : "");
+          const unit = unitText ? ` (${unitText})` : "";
           const computed = f.kind === "computed_mm" ? " [خودکار]" : "";
           return `<span class="badge ${f.required ? "badge-info" : "badge-neutral"}">${escapeHtml(
             f.label_fa + unit + star + computed
@@ -99,16 +100,17 @@ function renderImportTypeCards() {
         })
         .join(" ");
 
-      const typeHint =
-        key === "o_ring"
-          ? "نام دسته/زیردسته می‌تواند فارسی یا انگلیسی باشد (مثلاً مکانیک > اورینگ). سطح مقطع به صورت خودکار محاسبه می‌شود."
-          : key === "electronic_item"
-          ? "ستون زیردسته با نام دلخواه فارسی یا انگلیسی (مثلاً قطعات الکترونیک > مقاومت یا Electronic > Resistor) به‌صورت خودکار ایجاد می‌شود؛ سایز پکیج در ستون package_size ثبت می‌گردد."
-          : key === "custom_part"
-          ? "قطعات ساختگی با نام، متریال (متن آزاد) و دسته‌بندی دلخواه ثبت می‌شوند؛ فایل‌های PDF و STEP پس از ثبت از صفحه جزئیات یا ویرایش قطعه بارگذاری می‌شوند."
-          : key === "assembled_item"
-          ? "در ستون components می‌توانید کد و تعداد زیرقطعات را به‌صورت CODE1:2, CODE2:4 وارد کنید. ساخت واحدهای سریال‌دار با کسر خودکار زیرقطعات از صفحه موجودی انجام می‌شود."
-          : "نام دسته‌بندی و زیردسته مطابق فایل اکسل (فارسی، انگلیسی یا ترکیبی؛ مثلاً مکانیک > پیچ یا Mechanical > Screw) ایجاد می‌شود. ابعاد باید عدد خالص بر حسب میلی‌متر (mm) باشند.";
+      const typeHint = def.is_dynamic
+        ? `نوع قطعه سفارشی: نام دسته‌بندی و زیردسته مطابق فایل اکسل (یا به‌صورت پیش‌فرض ${def.root_category} > ${def.default_subcategory}) ایجاد می‌شود و ستون‌های فنی اختصاصی آن اعتبارسنجی می‌گردند.`
+        : key === "o_ring"
+        ? "نام دسته/زیردسته می‌تواند فارسی یا انگلیسی باشد (مثلاً مکانیک > اورینگ). سطح مقطع به صورت خودکار محاسبه می‌شود."
+        : key === "electronic_item"
+        ? "ستون زیردسته با نام دلخواه فارسی یا انگلیسی (مثلاً قطعات الکترونیک > مقاومت یا Electronic > Resistor) به‌صورت خودکار ایجاد می‌شود؛ سایز پکیج در ستون package_size ثبت می‌گردد."
+        : key === "custom_part"
+        ? "قطعات ساختگی با نام، متریال (متن آزاد) و دسته‌بندی دلخواه ثبت می‌شوند؛ فایل‌های PDF و STEP پس از ثبت از صفحه جزئیات یا ویرایش قطعه بارگذاری می‌شوند."
+        : key === "assembled_item"
+        ? "در ستون components می‌توانید کد و تعداد زیرقطعات را به‌صورت CODE1:2, CODE2:4 وارد کنید. ساخت واحدهای سریال‌دار با کسر خودکار زیرقطعات از صفحه موجودی انجام می‌شود."
+        : "نام دسته‌بندی و زیردسته مطابق فایل اکسل (فارسی، انگلیسی یا ترکیبی؛ مثلاً مکانیک > پیچ یا Mechanical > Screw) ایجاد می‌شود. ابعاد باید عدد خالص بر حسب میلی‌متر (mm) باشند.";
 
       return `
       <article class="card import-type-card ${activeItemType === key ? "is-active-import" : ""}" data-import-card="${escapeHtml(key)}">

@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import uuid
 import psycopg2
+from psycopg2.extras import Json
 from ims.auth import effective_tx_user_restriction
 from ims.db import AppError, get_db, translate_pg_error
 from ims.item_specs import (
@@ -12,6 +13,8 @@ from ims.item_specs import (
     build_display_name,
     build_spec_summary,
     get_spec_definition,
+    get_spec_definition_or_none,
+    is_dynamic_spec_type,
     resolve_spec_type,
     validate_specs,
 )
@@ -28,6 +31,7 @@ from ims.utils import (
     parse_nonnegative_int,
     parse_optional_int,
     parse_optional_mm,
+    parse_optional_number,
     parse_optional_price,
     parse_positive_int,
 )
@@ -77,6 +81,8 @@ LEFT JOIN o_ring ori ON ori.item_id = i.id
 LEFT JOIN angle_bar ab ON ab.item_id = i.id
 LEFT JOIN custom_part cp ON cp.item_id = i.id
 LEFT JOIN assembled_item asm ON asm.item_id = i.id
+LEFT JOIN dynamic_item_spec dis ON dis.item_id = i.id
+LEFT JOIN spec_template st ON st.id = dis.template_id
 """
 
 ITEM_SPECS_SELECT_SQL = """
@@ -124,7 +130,11 @@ ITEM_SPECS_SELECT_SQL = """
     asm.item_id AS asm_present,
     asm.name AS asm_name,
     (SELECT COUNT(*)::INT FROM assembled_item_component aic WHERE aic.assembled_item_id = asm.item_id) AS asm_component_count,
-    (SELECT COUNT(*)::INT FROM assembled_item_unit aiu WHERE aiu.assembled_item_id = asm.item_id AND aiu.status = 'IN_STOCK') AS asm_in_stock_units
+    (SELECT COUNT(*)::INT FROM assembled_item_unit aiu WHERE aiu.assembled_item_id = asm.item_id AND aiu.status = 'IN_STOCK') AS asm_in_stock_units,
+    dis.item_id AS dis_present,
+    dis.template_id AS dis_template_id,
+    st.type_key AS dis_type_key,
+    dis.specs AS dis_specs
 """
 
 ITEM_TYPE_CASE_SQL = """
@@ -138,6 +148,7 @@ CASE
     WHEN ab.item_id IS NOT NULL THEN 'angle_bar'
     WHEN cp.item_id IS NOT NULL THEN 'custom_part'
     WHEN asm.item_id IS NOT NULL THEN 'assembled_item'
+    WHEN dis.item_id IS NOT NULL THEN st.type_key
     ELSE NULL
 END
 """
@@ -178,6 +189,7 @@ _RAW_SPEC_COLS = tuple(
         ("ab_", ("present", "length", "width", "material")),
         ("cp_", ("present", "name", "material", "pdf_file", "pdf_original_name", "step_file", "step_original_name")),
         ("asm_", ("present", "name", "component_count", "in_stock_units")),
+        ("dis_", ("present", "template_id", "type_key", "specs")),
     )
     for key in keys
 )
@@ -218,6 +230,9 @@ def hydrate_spec_fields(row: dict) -> dict:
             item_type = candidate
             break
 
+    if item_type is None and row.get("dis_present") is not None:
+        item_type = row.get("dis_type_key")
+
     if item_type is None:
         item_type = resolve_spec_type(
             row.get("category_name"),
@@ -235,11 +250,15 @@ def hydrate_spec_fields(row: dict) -> dict:
         if item_type == "custom_part":
             specs["has_pdf"] = bool(specs.pop("pdf_file", None))
             specs["has_step"] = bool(specs.pop("step_file", None))
+    elif item_type and is_dynamic_spec_type(item_type):
+        raw_dyn = row.get("dis_specs")
+        if isinstance(raw_dyn, dict):
+            specs = dict(raw_dyn)
 
     for raw_col in _RAW_SPEC_COLS:
         row.pop(raw_col, None)
 
-    defn = SPEC_DEFINITIONS.get(item_type) if item_type else None
+    defn = get_spec_definition_or_none(item_type) if item_type else None
     row["item_type"] = item_type
     row["item_type_label_fa"] = defn["label_fa"] if defn else "نامشخص"
     row["item_type_label_en"] = defn["label_en"] if defn else "Unknown"
@@ -315,6 +334,9 @@ def build_inventory_filter_sql(filters: dict) -> tuple[str, list]:
             "COALESCE(cp.name, '') ILIKE %s",
             "COALESCE(cp.material, '') ILIKE %s",
             "COALESCE(asm.name, '') ILIKE %s",
+            "COALESCE(dis.specs::TEXT, '') ILIKE %s",
+            "COALESCE(st.label_fa, '') ILIKE %s",
+            "COALESCE(st.label_en, '') ILIKE %s",
             "EXISTS (SELECT 1 FROM assembled_item_unit aiu WHERE aiu.assembled_item_id = i.id AND aiu.serial_number ILIKE %s)",
             f"{_trim_num_sql('sp.diameter')} ILIKE %s",
             f"{_trim_num_sql('sp.length')} ILIKE %s",
@@ -368,8 +390,9 @@ def build_inventory_filter_sql(filters: dict) -> tuple[str, list]:
         params.append(normalize_mounting_type(mounting_raw))
 
     item_type_raw = clean_text(filters.get("item_type"))
+    item_type_def = None
     if item_type_raw:
-        get_spec_definition(item_type_raw)
+        item_type_def = get_spec_definition(item_type_raw)
         clauses.append(f"({ITEM_TYPE_CASE_SQL}) = %s")
         params.append(item_type_raw)
 
@@ -480,6 +503,56 @@ def build_inventory_filter_sql(filters: dict) -> tuple[str, list]:
                 "(COALESCE(ei.material, '') ILIKE %s OR COALESCE(cp.material, '') ILIKE %s OR sp.material = %s OR sc.material = %s OR nu.material = %s OR wa.material = %s OR ori.material = %s OR ab.material = %s)"
             )
             params.extend([f"%{material_raw}%", f"%{material_raw}%", mech_val, mech_val, mech_val, mech_val, mech_val, mech_val])
+
+    # Dynamic spec_template field filters (for item_type = dyn_* or category_id filter)
+    has_dyn_params = any(
+        k.startswith(("dyn_f_", "dyn_min_", "dyn_max_")) and clean_text(v) is not None
+        for k, v in filters.items()
+    )
+    if (item_type_def and item_type_def.get("is_dynamic")) or has_dyn_params:
+        if item_type_def and item_type_def.get("is_dynamic"):
+            dyn_fields = item_type_def.get("fields") or []
+        else:
+            from ims.services.spec_template_service import get_dynamic_spec_definitions
+
+            merged_fields: dict[str, dict] = {}
+            for ddef in get_dynamic_spec_definitions().values():
+                for df in ddef.get("fields") or []:
+                    merged_fields.setdefault(df["name"], df)
+            dyn_fields = list(merged_fields.values())
+
+        num_expr = "CASE WHEN (dis.specs->>%s) ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN (dis.specs->>%s)::NUMERIC ELSE NULL END"
+        for df in dyn_fields:
+            fname = df["name"]
+            fkind = df["kind"]
+            funit = df.get("unit")
+            if fkind in ("number", "mm"):
+                exact_v = parse_optional_number(filters.get(f"dyn_f_{fname}"), fname, unit=funit)
+                if exact_v is not None:
+                    clauses.append(f"({num_expr}) = %s")
+                    params.extend([fname, fname, exact_v])
+                min_v = parse_optional_number(
+                    filters.get(f"dyn_min_{fname}"), f"min_{fname}", unit=funit, require_positive=False
+                )
+                if min_v is not None:
+                    clauses.append(f"({num_expr}) >= %s")
+                    params.extend([fname, fname, min_v])
+                max_v = parse_optional_number(
+                    filters.get(f"dyn_max_{fname}"), f"max_{fname}", unit=funit, require_positive=False
+                )
+                if max_v is not None:
+                    clauses.append(f"({num_expr}) <= %s")
+                    params.extend([fname, fname, max_v])
+            elif fkind == "enum":
+                ev = clean_text(filters.get(f"dyn_f_{fname}"))
+                if ev:
+                    clauses.append("dis.specs->>%s = %s")
+                    params.extend([fname, ev])
+            else:
+                tv = clean_text(filters.get(f"dyn_f_{fname}"))
+                if tv:
+                    clauses.append("COALESCE(dis.specs->>%s, '') ILIKE %s")
+                    params.extend([fname, f"%{tv}%"])
 
     # Shared inventory stock & cost filters
     min_qty_raw = clean_text(filters.get("min_quantity"))
@@ -905,8 +978,36 @@ def resolve_category_spec_for_write(cur, category_id: int) -> str:
     return spec_type
 
 
+def _to_json_spec_val(val):
+    if isinstance(val, Decimal):
+        return int(val) if val == val.to_integral_value() else float(val)
+    return val
+
+
 def upsert_spec_row(cur, spec_type: str, item_id: int, specs: dict) -> None:
     """Insert or update the single matching 1:1 specification row for item_id."""
+    if is_dynamic_spec_type(spec_type):
+        defn = get_spec_definition_or_none(spec_type)
+        template_id = defn.get("template_id") if defn else None
+        if template_id is None:
+            cur.execute("SELECT id FROM spec_template WHERE type_key = %s;", (spec_type,))
+            row = cur.fetchone()
+            if not row:
+                raise AppError(f"Unsupported dynamic item specification type: '{spec_type}'.")
+            template_id = row["id"]
+        json_specs = {k: _to_json_spec_val(v) for k, v in (specs or {}).items() if v is not None}
+        cur.execute(
+            """
+            INSERT INTO dynamic_item_spec (item_id, template_id, specs)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (item_id) DO UPDATE
+               SET template_id = EXCLUDED.template_id,
+                   specs = EXCLUDED.specs;
+            """,
+            (item_id, int(template_id), Json(json_specs)),
+        )
+        return
+
     cols = _SPEC_WRITE_COLUMNS[spec_type]
     all_cols = ("item_id",) + cols
     placeholders = ", ".join(["%s"] * len(all_cols))
@@ -925,7 +1026,9 @@ def upsert_spec_row(cur, spec_type: str, item_id: int, specs: dict) -> None:
 
 def delete_spec_row(cur, spec_type: str, item_id: int) -> None:
     """Remove the specification row for item_id from spec_type table."""
-    if spec_type in _SPEC_WRITE_COLUMNS:
+    if is_dynamic_spec_type(spec_type):
+        cur.execute("DELETE FROM dynamic_item_spec WHERE item_id = %s;", (item_id,))
+    elif spec_type in _SPEC_WRITE_COLUMNS:
         cur.execute(f"DELETE FROM {spec_type} WHERE item_id = %s;", (item_id,))
 
 
@@ -934,14 +1037,10 @@ def _extract_raw_specs_from_payload(data: dict) -> dict:
     nested = data.get("specs")
     if isinstance(nested, dict):
         merged.update(nested)
-    spec_keys = {
-        "model", "package_size", "size", "mounting_type", "voltage", "material",
-        "diameter", "length", "width", "spacer_type", "head_type", "drive_type",
-        "washer_type", "inner_diameter", "outer_diameter", "name",
-    }
-    for key in spec_keys:
-        if key in data and key not in merged:
-            merged[key] = data[key]
+    excluded_top_keys = {"item_code", "category_id", "location", "description", "specs", "components"}
+    for key, val in data.items():
+        if key not in excluded_top_keys and key not in merged:
+            merged[key] = val
     return merged
 
 

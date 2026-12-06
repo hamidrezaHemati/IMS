@@ -5,7 +5,7 @@ from io import BytesIO
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from ims.db import get_db
-from ims.item_specs import SPEC_DEFINITIONS, SPEC_TYPES_ORDER
+from ims.item_specs import get_all_spec_definitions
 from ims.jalali import format_jalali_datetime
 from ims.services.item_service import list_items
 from ims.services.transaction_service import (
@@ -84,9 +84,11 @@ def _populate_inventory_worksheet(
     spec_type: str | None,
     items: list[dict],
     as_of_date: str | None = None,
+    spec_defs_map: dict[str, dict] | None = None,
 ) -> None:
     """Populate a single inventory worksheet tailored to spec_type's columns."""
-    spec_fields = SPEC_DEFINITIONS[spec_type]["fields"] if spec_type in SPEC_DEFINITIONS else []
+    defs_map = spec_defs_map if spec_defs_map is not None else get_all_spec_definitions()[1]
+    spec_fields = defs_map[spec_type]["fields"] if spec_type in defs_map else []
     spec_headers = [f["excel_header"] for f in spec_fields]
     extra_type_headers: list[str] = []
     if spec_type == "custom_part":
@@ -123,7 +125,7 @@ def _populate_inventory_worksheet(
     mm_col_indices = [
         spec_offset + idx + 1
         for idx, f in enumerate(spec_fields)
-        if f["kind"] in ("mm", "computed_mm")
+        if f["kind"] in ("mm", "computed_mm", "number")
     ]
 
     total_qty = 0
@@ -155,7 +157,7 @@ def _populate_inventory_worksheet(
         spec_cells = []
         for f in spec_fields:
             raw_v = specs.get(f["name"])
-            if f["kind"] in ("mm", "computed_mm"):
+            if f["kind"] in ("mm", "computed_mm", "number"):
                 spec_cells.append(float(raw_v) if raw_v is not None else None)
             else:
                 spec_cells.append(sanitize_excel_cell(raw_v) if raw_v is not None else "")
@@ -236,8 +238,9 @@ def export_inventory_xlsx(filters: dict) -> bytes:
     result = list_items(filters, paginate=False)
     items = result["items"]
     as_of_date = result.get("as_of_date")
+    all_order, all_defs = get_all_spec_definitions()
 
-    grouped: dict[str, list[dict]] = {t: [] for t in SPEC_TYPES_ORDER}
+    grouped: dict[str, list[dict]] = {t: [] for t in all_order}
     extra_items: list[dict] = []
     for item in items:
         t = item.get("item_type")
@@ -246,34 +249,42 @@ def export_inventory_xlsx(filters: dict) -> bytes:
         else:
             extra_items.append(item)
 
-    active_types = [t for t in SPEC_TYPES_ORDER if grouped[t]]
+    active_types = [t for t in all_order if grouped[t]]
 
     wb = Workbook()
     if not active_types and not extra_items:
         ws = wb.active
         req_type = clean_text(filters.get("item_type"))
-        if req_type in SPEC_DEFINITIONS:
-            ws.title = SPEC_DEFINITIONS[req_type]["sheet_name"]
-            _populate_inventory_worksheet(ws, req_type, [], as_of_date=as_of_date)
+        if req_type in all_defs:
+            ws.title = all_defs[req_type]["sheet_name"]
+            _populate_inventory_worksheet(
+                ws, req_type, [], as_of_date=as_of_date, spec_defs_map=all_defs
+            )
         else:
             ws.title = "Inventory Report"
-            _populate_inventory_worksheet(ws, None, [], as_of_date=as_of_date)
+            _populate_inventory_worksheet(
+                ws, None, [], as_of_date=as_of_date, spec_defs_map=all_defs
+            )
     else:
         first_sheet_used = False
         for t in active_types:
-            sheet_title = SPEC_DEFINITIONS[t]["sheet_name"]
+            sheet_title = all_defs[t]["sheet_name"]
             if not first_sheet_used:
                 ws = wb.active
                 ws.title = sheet_title
                 first_sheet_used = True
             else:
                 ws = wb.create_sheet(sheet_title)
-            _populate_inventory_worksheet(ws, t, grouped[t], as_of_date=as_of_date)
+            _populate_inventory_worksheet(
+                ws, t, grouped[t], as_of_date=as_of_date, spec_defs_map=all_defs
+            )
 
         if extra_items:
             ws = wb.active if not first_sheet_used else wb.create_sheet("Other Items")
             ws.title = "Other Items"
-            _populate_inventory_worksheet(ws, None, extra_items, as_of_date=as_of_date)
+            _populate_inventory_worksheet(
+                ws, None, extra_items, as_of_date=as_of_date, spec_defs_map=all_defs
+            )
 
     buf = BytesIO()
     wb.save(buf)

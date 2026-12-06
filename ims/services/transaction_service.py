@@ -469,6 +469,7 @@ def build_transaction_filter_sql(filters: dict) -> tuple[str, list]:
             "COALESCE(cp.name, '') ILIKE %s",
             "COALESCE(cp.material, '') ILIKE %s",
             "COALESCE(asm.name, '') ILIKE %s",
+            "COALESCE(dis.specs::TEXT, '') ILIKE %s",
         ]
         clauses.append("(" + " OR ".join(search_exprs) + ")")
         params.extend([like] * len(search_exprs))

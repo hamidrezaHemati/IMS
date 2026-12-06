@@ -76,7 +76,7 @@ flowchart TB
 | `ims-proxy` | `nginx` | `nginx:1.27-alpine` | `80:80`, `443:443` | `nginx` (master drops privs for worker) | Terminates TLS 1.2/1.3, redirects HTTP to HTTPS, serves ACME HTTP-01 challenges, enforces `55m` upload body limit, and proxies requests by hostname over `ims_proxy`. |
 | `ims-proxy` | `certbot` | `certbot/certbot:latest` | None | Ephemeral CLI | Enabled under `profiles: ["certbot"]` so it runs **only** during certificate issuance or scheduled cron renewal, consuming `0 MB` RAM at rest. |
 | `ims-afra` | `app` | `ims-afra:1.0.0` (built from root `Dockerfile`) | None (internal `:8000` only) | `ims` (`10001:10001`) | Runs idempotent schema/seed check via `database_init.py`, then serves Flask UI, static ES6/CSS assets, `/brand/*` assets, Excel import/export, and REST APIs via Gunicorn. |
-| `ims-afra` | `db` | `postgres:16-alpine` | None (internal `:5432` only) | `postgres` (`70:70`) | Dedicated relational store, multi-table item specifications, stock/WAC valuation triggers, Jalali timestamp triggers, and `security_audit_log` for Afra only. |
+| `ims-afra` | `db` | `postgres:16-alpine` | None (internal `:5432` only) | `postgres` (`70:70`) | Dedicated 21-table relational store (9 built-in spec tables + hybrid dynamic JSONB specifications, 4-role RBAC, stock/WAC valuation triggers, Jalali timestamp triggers, and `security_audit_log`) for Afra only. |
 
 No Redis, Celery, Node.js runtime, or heavyweight monitoring daemons are introduced because IMS's frontend uses native browser ES6 modules + Jinja2 templates and `LoginRateLimiter` + `ThreadedConnectionPool` operate safely inside the single multi-threaded Gunicorn process.
 

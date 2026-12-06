@@ -589,25 +589,30 @@ export function renderDynamicSpecForm(container, specType, existingSpecs = {}, o
           </div>`;
       }
 
-      if (f.kind === "mm") {
+      if (f.kind === "mm" || f.kind === "number") {
         const val = rawVal !== null && rawVal !== undefined ? formatMm(rawVal) : "";
+        const unitText = f.unit || (f.kind === "mm" ? "mm" : "");
+        const labelUnit = unitText ? ` (${escapeHtml(unitText)})` : "";
+        const inputHtml = `
+          <input
+            id="${id}"
+            type="number"
+            step="0.001"
+            min="0.001"
+            ${f.required ? "required" : ""}
+            class="input ltr"
+            placeholder="${escapeHtml(f.placeholder || "مثلاً 4 یا 3.5")}"
+            value="${escapeHtml(val)}"
+            data-spec-field="${f.name}"
+          >`;
         return `
           <div class="field">
-            <label for="${id}">${escapeHtml(f.label_fa)} (mm)${reqStar}</label>
-            <div class="input-unit-group">
-              <input
-                id="${id}"
-                type="number"
-                step="0.001"
-                min="0.001"
-                ${f.required ? "required" : ""}
-                class="input ltr"
-                placeholder="مثلاً 4 یا 3.5"
-                value="${escapeHtml(val)}"
-                data-spec-field="${f.name}"
-              >
-              <span class="input-unit">mm</span>
-            </div>
+            <label for="${id}">${escapeHtml(f.label_fa)}${labelUnit}${reqStar}</label>
+            ${
+              unitText
+                ? `<div class="input-unit-group">${inputHtml}<span class="input-unit">${escapeHtml(unitText)}</span></div>`
+                : inputHtml
+            }
           </div>`;
       }
 
@@ -654,7 +659,13 @@ export function renderDynamicSpecForm(container, specType, existingSpecs = {}, o
   container.innerHTML = `
     <div class="spec-form-banner" style="grid-column:1 / -1;">
       <span>مشخصات فنی اختصاصی: <strong>${escapeHtml(def.label_fa)}</strong></span>
-      ${def.root_category === "Mechanical" ? `<span class="badge badge-warning">تمام ابعاد به میلی‌متر (mm)</span>` : ""}
+      ${
+        def.is_dynamic
+          ? `<span class="badge badge-info">نوع قطعه سفارشی</span>`
+          : def.root_category === "Mechanical"
+          ? `<span class="badge badge-warning">تمام ابعاد به میلی‌متر (mm)</span>`
+          : ""
+      }
     </div>
     ${fieldsHtml}
     ${customFilesHtml}
@@ -691,16 +702,18 @@ export function collectDynamicSpecForm(container, specType) {
     if (!el) continue;
     const raw = normalizeDigitsJS(el.value).trim();
 
-    if (f.kind === "mm") {
+    if (f.kind === "mm" || f.kind === "number") {
+      const unitText = f.unit || (f.kind === "mm" ? "mm" : "");
+      const unitNote = unitText ? ` (بر حسب ${unitText})` : "";
       if (!raw) {
         if (f.required) {
-          throw new Error(`وارد کردن ${f.label_fa} (بر حسب میلی‌متر) الزامی است.`);
+          throw new Error(`وارد کردن ${f.label_fa}${unitNote} الزامی است.`);
         }
         specs[f.name] = null;
       } else {
         const num = Number(raw);
         if (Number.isNaN(num) || num <= 0) {
-          throw new Error(`${f.label_fa} باید یک عدد مثبت بر حسب میلی‌متر باشد.`);
+          throw new Error(`${f.label_fa} باید یک عدد مثبت${unitNote} باشد.`);
         }
         specs[f.name] = raw;
       }
@@ -718,6 +731,24 @@ export function collectDynamicSpecForm(container, specType) {
     if (!(outer > inner)) {
       const labelFa = specType === "o_ring" ? "اورینگ" : "واشر";
       throw new Error(`قطر خارجی ${labelFa} باید اکیداً بزرگ‌تر از قطر داخلی آن باشد.`);
+    }
+  }
+
+  const fieldMap = new Map((def.fields || []).map((f) => [f.name, f]));
+  for (const rule of def.validation_rules || []) {
+    const leftValRaw = specs[rule.left];
+    const rightValRaw = specs[rule.right];
+    if (leftValRaw !== null && leftValRaw !== undefined && rightValRaw !== null && rightValRaw !== undefined) {
+      const leftNum = Number(leftValRaw);
+      const rightNum = Number(rightValRaw);
+      const leftLabel = fieldMap.get(rule.left)?.label_fa || rule.left;
+      const rightLabel = fieldMap.get(rule.right)?.label_fa || rule.right;
+      if (rule.type === "gt" && !(leftNum > rightNum)) {
+        throw new Error(`مقدار «${leftLabel}» باید اکیداً بزرگ‌تر از «${rightLabel}» باشد.`);
+      }
+      if (rule.type === "gte" && !(leftNum >= rightNum)) {
+        throw new Error(`مقدار «${leftLabel}» باید بزرگ‌تر یا مساوی «${rightLabel}» باشد.`);
+      }
     }
   }
 
@@ -750,8 +781,10 @@ export function renderSpecDetailCards(item) {
     const val = specs[f.name];
     if (val === null || val === undefined || val === "") continue;
     let display;
-    if (f.kind === "mm" || f.kind === "computed_mm") {
-      display = `${formatMm(val)} mm`;
+    const isNumeric = f.kind === "mm" || f.kind === "computed_mm" || f.kind === "number";
+    if (isNumeric) {
+      const unitText = f.unit || (f.kind === "mm" || f.kind === "computed_mm" ? "mm" : "");
+      display = unitText ? `${formatMm(val)} ${unitText}` : formatMm(val);
     } else if (f.kind === "enum") {
       display = optionLabelFa(item.item_type, f.name, val);
     } else {
@@ -760,22 +793,30 @@ export function renderSpecDetailCards(item) {
     cards.push(`
       <div class="spec-item">
         <div class="spec-label">${escapeHtml(f.label_fa)}</div>
-        <div class="spec-val ${f.kind === "mm" || f.kind === "computed_mm" ? "num ltr" : ""}">${formatSpecTextHtml(display)}</div>
+        <div class="spec-val ${isNumeric ? "num ltr" : ""}">${formatSpecTextHtml(display)}</div>
       </div>`);
   }
   return cards.join("");
 }
 
-function buildMmFilterPairHtml(prefix, name, labelFa) {
+function buildNumericFilterPairHtml(prefix, name, labelFa, unit = "mm", isDynamic = false) {
+  const unitSuffix = unit ? ` ${unit}` : "";
+  const minKey = isDynamic ? `dyn_min_${name}` : `min_${name}`;
+  const maxKey = isDynamic ? `dyn_max_${name}` : `max_${name}`;
+  const exactKey = isDynamic ? `dyn_f_${name}` : name;
   return `
     <div class="field">
-      <label for="${prefix}-min-${name}">${escapeHtml(labelFa)} (از / تا mm)</label>
+      <label for="${prefix}-min-${name}">${escapeHtml(labelFa)} (از / تا${escapeHtml(unitSuffix)})</label>
       <div class="mm-range-pair">
-        <input id="${prefix}-min-${name}" class="input ltr" type="number" step="0.001" min="0" placeholder="حداقل" data-filter-key="min_${name}">
-        <input id="${prefix}-max-${name}" class="input ltr" type="number" step="0.001" min="0" placeholder="حداکثر" data-filter-key="max_${name}">
-        <input id="${prefix}-${name}" class="input ltr" type="number" step="0.001" min="0.001" placeholder="دقیق" data-filter-key="${name}">
+        <input id="${prefix}-min-${name}" class="input ltr" type="number" step="0.001" min="0" placeholder="حداقل" data-filter-key="${minKey}">
+        <input id="${prefix}-max-${name}" class="input ltr" type="number" step="0.001" min="0" placeholder="حداکثر" data-filter-key="${maxKey}">
+        <input id="${prefix}-${name}" class="input ltr" type="number" step="0.001" min="0.001" placeholder="دقیق" data-filter-key="${exactKey}">
       </div>
     </div>`;
+}
+
+function buildMmFilterPairHtml(prefix, name, labelFa) {
+  return buildNumericFilterPairHtml(prefix, name, labelFa, "mm", false);
 }
 
 export function renderDynamicFilterFields(container, filterMode, prefix = "dyn") {
@@ -826,24 +867,37 @@ export function renderDynamicFilterFields(container, filterMode, prefix = "dyn")
   }
 
   container.classList.remove("hidden");
+  const isDyn = Boolean(def.is_dynamic);
   const fieldsHtml = def.fields
     .map((f) => {
       const id = `${prefix}-${f.name}`;
-      if (f.kind === "mm" || f.kind === "computed_mm") {
-        return buildMmFilterPairHtml(prefix, f.name, f.label_fa.replace(" (محاسبه خودکار)", ""));
+      if (f.kind === "mm" || f.kind === "computed_mm" || f.kind === "number") {
+        const unitText = f.unit || (f.kind === "mm" || f.kind === "computed_mm" ? "mm" : "");
+        return buildNumericFilterPairHtml(
+          prefix,
+          f.name,
+          f.label_fa.replace(" (محاسبه خودکار)", ""),
+          unitText,
+          isDyn
+        );
       }
       if (f.kind === "enum") {
         const opts = [
           `<option value="">همه</option>`,
           ...(f.options || []).map((o) => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label_fa)}</option>`),
         ].join("");
+        const filterKey = isDyn ? `dyn_f_${f.name}` : f.name;
         return `
           <div class="field">
             <label for="${id}">${escapeHtml(f.label_fa)}</label>
-            <select id="${id}" class="select" data-filter-key="${f.name}">${opts}</select>
+            <select id="${id}" class="select" data-filter-key="${filterKey}">${opts}</select>
           </div>`;
       }
-      const filterKey = filterMode === "electronic_item" && f.name === "material" ? "electronic_material" : f.name;
+      const filterKey = isDyn
+        ? `dyn_f_${f.name}`
+        : filterMode === "electronic_item" && f.name === "material"
+        ? "electronic_material"
+        : f.name;
       return `
         <div class="field">
           <label for="${id}">${escapeHtml(f.label_fa)}</label>

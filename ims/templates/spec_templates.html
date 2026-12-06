@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% block title %}مدیریت انواع قطعات — سامانه مدیریت انبار{% endblock %}
+{% block mobile_title %}انواع قطعات{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">مدیریت انواع قطعات سفارشی</h1>
+    <p class="page-subtitle">تعریف انواع جدید قطعات با پارامترهای دلخواه (متنی، عددی با واحد، لیست انتخابی) بدون نیاز به تغییر کد یا بازراه‌اندازی سرور</p>
+  </div>
+  <span class="badge badge-warning">دسترسی ویژه مدیر سیستم (ادمین)</span>
+</div>
+
+<div class="alert alert-info" style="margin-bottom:18px;font-size:0.86rem;">
+  <strong>نحوه عملکرد:</strong> با تعریف یک نوع قطعه جدید (مثلاً «بلبرینگ» با پارامترهای کد، قطر داخلی، قطر خارجی، عرض و نوع آب‌بند)، فرم ثبت/ویرایش قطعه، فیلترهای جستجو، قالب ورود اکسل و شیت خروجی اکسل به‌صورت خودکار در کل سامانه فعال می‌شوند. برای حفاظت از داده‌های ثبت‌شده، پس از ثبت اولین قطعه از یک نوع، حذف یا تغییر نوع فیلدهای قبلی قفل می‌شود اما افزودن فیلد اختیاری یا گزینه جدید همیشه مجاز است.
+</div>
+
+<!-- فرم ایجاد / ویرایش نوع قطعه سفارشی -->
+<section class="card" style="margin-bottom:20px;">
+  <div class="card-header">
+    <h2 id="tpl-form-title" class="card-title">تعریف نوع قطعه جدید</h2>
+    <button type="button" id="tpl-cancel-edit-btn" class="btn btn-sm hidden">انصراف از ویرایش</button>
+  </div>
+  <div class="card-body">
+    <div id="tpl-inuse-banner" class="alert alert-warning hidden" style="margin-bottom:14px;font-size:0.84rem;"></div>
+
+    <form id="tpl-form">
+      <div class="form-grid" style="margin-bottom:16px;">
+        <div class="field">
+          <label for="tpl-label-fa">نام فارسی نوع قطعه *</label>
+          <input id="tpl-label-fa" class="input" required maxlength="100" placeholder="مثلاً بلبرینگ">
+        </div>
+        <div class="field">
+          <label for="tpl-label-en">نام انگلیسی نوع قطعه *</label>
+          <input id="tpl-label-en" class="input ltr" required maxlength="100" placeholder="e.g. Ball Bearings">
+        </div>
+        <div class="field">
+          <label for="tpl-root-cat">دسته اصلی پیش‌فرض *</label>
+          <input id="tpl-root-cat" class="input" required maxlength="100" value="Mechanical" placeholder="مثلاً مکانیک یا Mechanical">
+        </div>
+        <div class="field">
+          <label for="tpl-default-sub">نام زیردسته پیش‌فرض *</label>
+          <input id="tpl-default-sub" class="input" required maxlength="100" placeholder="مثلاً بلبرینگ">
+        </div>
+        <div class="field">
+          <label for="tpl-sheet-name">نام شیت اکسل (اختیاری — حداکثر ۳۱ کاراکتر)</label>
+          <input id="tpl-sheet-name" class="input ltr" maxlength="31" placeholder="خودکار از نام انگلیسی">
+        </div>
+        <div class="field" id="tpl-auto-cat-wrap" style="justify-content:flex-end;">
+          <label class="checkbox-row">
+            <input id="tpl-auto-cat" type="checkbox" checked>
+            <span>ایجاد خودکار زیردسته پیش‌فرض در درخت دسته‌بندی</span>
+          </label>
+        </div>
+        <div class="field" style="grid-column:1 / -1;">
+          <label for="tpl-desc">توضیحات (اختیاری)</label>
+          <input id="tpl-desc" class="input" placeholder="توضیح کوتاه برای راهنمای کاربران">
+        </div>
+      </div>
+
+      <!-- سازنده پارامترها -->
+      <div style="padding:14px;border:1px solid var(--border-color);border-radius:var(--radius-sm);background:var(--bg-subtle);margin-bottom:16px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <div>
+            <strong style="font-size:0.95rem;">پارامترهای تخصصی (ستون‌های مشخصات) *</strong>
+            <div class="text-muted" style="font-size:0.8rem;">برای فیلد لیست انتخابی، گزینه‌ها را با کاما (، یا ,) جدا کنید.</div>
+          </div>
+          <button type="button" id="tpl-add-field-btn" class="btn btn-sm btn-primary">+ افزودن پارامتر</button>
+        </div>
+
+        <div class="table-wrap" style="background:var(--brand-white);border:1px solid var(--border-color);border-radius:var(--radius-sm);">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>عنوان فارسی *</th>
+                <th>عنوان انگلیسی *</th>
+                <th>نوع داده *</th>
+                <th>واحد (برای عدد)</th>
+                <th>الزامی؟</th>
+                <th>گزینه‌های لیست انتخابی</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="tpl-fields-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- قوانین مقایسه بین فیلدهای عددی -->
+      <div style="padding:14px;border:1px solid var(--border-color);border-radius:var(--radius-sm);background:var(--bg-subtle);margin-bottom:16px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <div>
+            <strong style="font-size:0.95rem;">قوانین اعتبارسنجی بین فیلدهای عددی (اختیاری)</strong>
+            <div class="text-muted" style="font-size:0.8rem;">مثلاً «قطر خارجی» همیشه بزرگ‌تر از «قطر داخلی» باشد.</div>
+          </div>
+          <button type="button" id="tpl-add-rule-btn" class="btn btn-sm">+ افزودن قانون مقایسه</button>
+        </div>
+        <div id="tpl-rules-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+        <button type="submit" id="tpl-submit-btn" class="btn btn-primary">ذخیره نوع قطعه</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<!-- فهرست انواع قطعات سفارشی -->
+<section class="card" style="margin-bottom:20px;">
+  <div class="card-header">
+    <h2 class="card-title">انواع قطعات سفارشی ثبت‌شده</h2>
+  </div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>نام فارسی / انگلیسی</th>
+          <th>شناسه داخلی / شیت اکسل</th>
+          <th>دسته پیش‌فرض</th>
+          <th>پارامترها</th>
+          <th class="text-right">قطعات ثبت‌شده</th>
+          <th class="text-right">عملیات</th>
+        </tr>
+      </thead>
+      <tbody id="tpl-list-tbody">
+        <tr><td colspan="6" class="empty-state">در حال بارگذاری...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- مرجع انواع استاندارد داخلی سامانه -->
+<section class="card">
+  <div class="card-header">
+    <h2 class="card-title">انواع استاندارد داخلی سیستم (جداول اختصاصی)</h2>
+  </div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>نام فارسی</th>
+          <th>نام انگلیسی / شیت اکسل</th>
+          <th>دسته پیش‌فرض</th>
+          <th>پارامترهای ثابت</th>
+        </tr>
+      </thead>
+      <tbody id="tpl-builtin-tbody">
+        <tr><td colspan="4" class="empty-state">در حال بارگذاری...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/pages/spec_templates.js') }}"></script>
+{% endblock %}

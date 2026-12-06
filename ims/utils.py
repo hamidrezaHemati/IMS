@@ -24,24 +24,18 @@ def normalize_persian_text(value: str | None) -> str | None:
     return collapsed or None
 
 
-def parse_positive_mm(value, field_name: str = "dimension") -> Decimal:
-    """Parse a strictly positive NUMERIC(10,3) millimeter measurement."""
-    parsed = parse_optional_mm(value, field_name=field_name, require_positive=True)
-    if parsed is None:
-        raise AppError(f"{field_name} (mm) is required and must be greater than zero.")
-    return parsed
-
-
-def parse_optional_mm(
+def parse_optional_number(
     value,
-    field_name: str = "dimension",
+    field_name: str = "value",
     *,
+    unit: str | None = None,
     require_positive: bool = True,
 ) -> Decimal | None:
-    """Parse an optional NUMERIC(10,3) millimeter value, rejecting non-numeric strings like 'M5'."""
+    """Parse an optional NUMERIC(10,3) numeric value with customizable unit label."""
+    unit_label = f" ({unit})" if unit else ""
     if value is None or isinstance(value, bool):
         if isinstance(value, bool):
-            raise AppError(f"{field_name} (mm) must be a valid number.")
+            raise AppError(f"{field_name}{unit_label} must be a valid number.")
         return None
     if isinstance(value, float) and value != value:
         return None
@@ -53,21 +47,63 @@ def parse_optional_mm(
     try:
         dec = value if isinstance(value, Decimal) else Decimal(text)
     except InvalidOperation as exc:
-        raise AppError(
+        msg = (
             f"{field_name} (mm) must be a valid numeric value in millimeters."
-        ) from exc
+            if unit == "mm"
+            else f"{field_name}{unit_label} must be a valid numeric value."
+        )
+        raise AppError(msg) from exc
 
     if not dec.is_finite():
-        raise AppError(f"{field_name} (mm) must be a finite numeric value.")
+        raise AppError(f"{field_name}{unit_label} must be a finite numeric value.")
     if require_positive and dec <= 0:
-        raise AppError(f"{field_name} (mm) must be greater than zero.")
+        raise AppError(f"{field_name}{unit_label} must be greater than zero.")
     if not require_positive and dec < 0:
-        raise AppError(f"{field_name} (mm) cannot be negative.")
+        raise AppError(f"{field_name}{unit_label} cannot be negative.")
 
     quantized = dec.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
     if require_positive and quantized <= 0:
-        raise AppError(f"{field_name} (mm) must be greater than zero.")
+        raise AppError(f"{field_name}{unit_label} must be greater than zero.")
     return quantized
+
+
+def parse_positive_number(
+    value,
+    field_name: str = "value",
+    *,
+    unit: str | None = None,
+) -> Decimal:
+    """Parse a strictly positive NUMERIC(10,3) numeric value."""
+    parsed = parse_optional_number(
+        value,
+        field_name=field_name,
+        unit=unit,
+        require_positive=True,
+    )
+    if parsed is None:
+        unit_label = f" ({unit})" if unit else ""
+        raise AppError(f"{field_name}{unit_label} is required and must be greater than zero.")
+    return parsed
+
+
+def parse_positive_mm(value, field_name: str = "dimension") -> Decimal:
+    """Parse a strictly positive NUMERIC(10,3) millimeter measurement."""
+    return parse_positive_number(value, field_name=field_name, unit="mm")
+
+
+def parse_optional_mm(
+    value,
+    field_name: str = "dimension",
+    *,
+    require_positive: bool = True,
+) -> Decimal | None:
+    """Parse an optional NUMERIC(10,3) millimeter value, rejecting non-numeric strings like 'M5'."""
+    return parse_optional_number(
+        value,
+        field_name=field_name,
+        unit="mm",
+        require_positive=require_positive,
+    )
 
 
 def clean_text(value, max_len: int | None = None) -> str | None:
